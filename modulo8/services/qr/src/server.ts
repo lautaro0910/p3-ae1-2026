@@ -1,13 +1,13 @@
 import { createApp } from "./app";
 import { createLogger } from "./observability/logger";
-import { generateQrDataUrl, generateQrToken } from "./qr-generator";
-import { loadQrConfig, type QrConfig } from "./qr.config";
-import { createRedisQrStore } from "./qr.redis-store";
-import { createQrService } from "./qr.service";
-import { createQrRedisClient, isRedisReady } from "./redis-client";
+import { generatePin } from "./qr-generator";
+import { loadPinConfig, type PinConfig } from "./qr.config";
+import { createRedisPinStore } from "./qr.redis-store";
+import { createPinService } from "./qr.service";
+import { createPinRedisClient, isRedisReady } from "./redis-client";
 import { createGracefulShutdown } from "./shutdown";
 
-// Punto de arranque del servicio QR: arma las dependencias, atiende HTTP y cierra en orden.
+// Punto de arranque del servicio de PIN de inicio de viaje: arma las dependencias, atiende HTTP y cierra en orden.
 //
 // El servicio exige REDIS_URL. No hay respaldo en memoria: un estado por proceso rompería
 // el uso único entre instancias, por eso el store en memoria queda sólo para las pruebas.
@@ -28,10 +28,10 @@ const SHUTDOWN_TIMEOUT_MS = 8_000;
 
 const log = createLogger("server");
 
-function loadConfigOrExit(): QrConfig & { readonly redisUrl: string } {
-  let config: QrConfig;
+function loadConfigOrExit(): PinConfig & { readonly redisUrl: string } {
+  let config: PinConfig;
   try {
-    config = loadQrConfig();
+    config = loadPinConfig();
   } catch (error) {
     log("error", "configuración inválida", { reason: error instanceof Error ? error.message : String(error) });
     process.exit(1);
@@ -39,7 +39,7 @@ function loadConfigOrExit(): QrConfig & { readonly redisUrl: string } {
 
   if (config.redisUrl === undefined) {
     log("error", "configuración inválida", {
-      reason: "REDIS_URL es obligatoria: el servicio QR guarda los QR en Redis.",
+      reason: "REDIS_URL es obligatoria: el servicio guarda los PIN en Redis.",
     });
     process.exit(1);
   }
@@ -54,19 +54,22 @@ if (internalApiKey === undefined || internalApiKey.trim().length < 16 || interna
   process.exit(1);
 }
 
-const redisClient = createQrRedisClient({ url: config.redisUrl });
+const redisClient = createPinRedisClient({ url: config.redisUrl });
 
-const qrService = createQrService({
-  store: createRedisQrStore({ client: redisClient, expiredGraceSeconds: config.expiredGraceSeconds }),
+const pinService = createPinService({
+  store: createRedisPinStore({
+    client: redisClient,
+    expiredGraceSeconds: config.expiredGraceSeconds,
+    maxAttempts: config.maxAttempts,
+  }),
   config,
-  generateQrToken,
-  generateQrDataUrl,
+  generatePin,
   now: () => new Date(),
-  log: createLogger("qr"),
+  log: createLogger("pin"),
 });
 
-const server = createApp({ qrService, internalApiKey, checkRedis: () => isRedisReady(redisClient) }).listen(port, () => {
-  log("info", "servicio QR escuchando", { port });
+const server = createApp({ pinService, internalApiKey, checkRedis: () => isRedisReady(redisClient) }).listen(port, () => {
+  log("info", "servicio de PIN escuchando", { port });
 });
 
 server.on("error", (error) => {

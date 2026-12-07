@@ -12,7 +12,7 @@ const methods = ['get', 'post', 'put', 'patch', 'delete'];
 
 test('las rutas de los contratos detallados coinciden con el OpenAPI integrado', () => {
   for (const [name, prefix] of [
-    ['qr.openapi.yaml', ''],
+    ['pin.openapi.yaml', ''],
     ['receipts.openapi.yaml', '/api/v1'],
     ['rf85-support.yaml', ''],
     ['notification-delivery.openapi.yaml', ''],

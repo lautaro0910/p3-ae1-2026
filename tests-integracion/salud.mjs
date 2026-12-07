@@ -20,7 +20,7 @@ const servicios = [
   ['M5 Despacho', sinApiV1(url('M5_URL', 'http://localhost:3005/api/v1')), '/health'],
   ['M6 Viajes', url('M6_URL', 'http://localhost:15000'), '/health'],
   ['M7 Tarifas y pagos', url('M7_URL', 'http://localhost:17000'), '/health'],
-  ['M8 QR y comprobantes', url('M8_URL', 'http://localhost:18000'), '/health/live'],
+  ['M8 PIN y comprobantes', url('M8_URL', 'http://localhost:18000'), '/health/live'],
   ['M9 Reservas', url('M9_URL', 'http://localhost:3000'), '/health'],
 ];
 

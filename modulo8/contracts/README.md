@@ -12,7 +12,7 @@ con un productor real.
 | RF | Qué hace | Contratos que le corresponden |
 | --- | --- | --- |
 | **RF8.1 Notificaciones** | Crea la notificación lógica. | [M5 → solicitudes, asignaciones y cancelaciones](events/m5-m8-notificaciones.md); `DriverArrived` y `TripStarted` acordados con M6; salida interna [`NotificationRequested`](events/rf87-notification-requested.contract.md). |
-| **RF8.2 QR** | Genera y valida QR de un uso. | [OpenAPI QR](../openapi/qr.openapi.yaml); [acuerdo técnico con M6](../docs/rf8.2/contrato-m6.md). No usa RabbitMQ para validar. |
+| **RF8.2 PIN** | Genera y valida el PIN de inicio (3 dígitos, 3 intentos, un uso). | [OpenAPI PIN](../openapi/pin.openapi.yaml); [acuerdo técnico con M6](../docs/rf8.2/contrato-m6.md). No usa RabbitMQ para validar. |
 | **RF8.3 Comprobante** | Emite y guarda el PDF. | [OpenAPI de comprobantes](../openapi/receipts.openapi.yaml); pago de M7 por REST y eventos de emisión en el [catálogo](events/catalogo-eventos-v1.md). `payment.confirmed` conserva sólo un productor simulado. |
 | **RF8.4 Reenvío** | Reutiliza el comprobante y genera una referencia de entrega. | Rutas con etiqueta `ReceiptResend` en el [OpenAPI integrado](../openapi/m8-openapi.yaml) y detalle de reenvío en el [contrato de comprobantes](../openapi/receipts.openapi.yaml). |
 | **RF8.5 Soporte** | Gestiona tickets e historial. | [OpenAPI de soporte](../openapi/rf85-support.yaml). |

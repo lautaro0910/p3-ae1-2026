@@ -1,4 +1,4 @@
-// RF-8.2 en el stack común: QR generado y validado por M8 durante un viaje real de M6.
+// RF-8.2 en el stack común: PIN generado y validado por M8 durante un viaje real de M6.
 // Cliente y conductor son usuarios reales de M1; el conductor queda habilitado en el M3 real.
 // Uso, desde modulo8:  node tests/e2e/shared-compose-qr.mjs
 import assert from 'node:assert/strict';
@@ -67,9 +67,8 @@ assert.equal((await request(m6, arriboPath, 'PUT', {}, strangerHeaders)).status,
 assert.equal((await request(m6, arriboPath, 'PUT', {}, driverHeaders)).status, 403);
 const arrived = await request(m6, arriboPath, 'PUT', {}, passengerHeaders);
 assert.equal(arrived.status, 200, JSON.stringify(arrived.data));
-assert.ok(arrived.data.qr?.token, 'M6 debe recibir un QR generado por M8 real');
-assert.match(arrived.data.qr.qrDataUrl, /^data:image\/png;base64,/);
-const code = { token: arrived.data.qr.token };
+assert.match(arrived.data.pin?.codigo ?? '', /^[0-9]{3}$/, 'M6 debe recibir un PIN de 3 dígitos generado por M8 real');
+const code = { pin: arrived.data.pin.codigo };
 assert.equal((await request(m6, inicioPath, 'POST', code, passengerHeaders)).status, 403);
 const started = await request(m6, inicioPath, 'POST', code, driverHeaders);
 assert.equal(started.status, 200, JSON.stringify(started.data));
@@ -92,9 +91,9 @@ assert.equal((await request(m4, locationPath, 'PUT', moved, driverHeaders)).stat
 assert.equal((await request(m4, trackingPath, 'GET', undefined, passengerHeaders)).data.longitude, moved.longitude);
 assert.equal((await request(m6, '/api/viajes/' + tripId + '/destino', 'POST', {}, driverHeaders)).status, 200);
 assert.equal((await request(m4, trackingPath, 'GET', undefined, passengerHeaders)).status, 404);
-const reused = await request(m8, '/qr/validate', 'POST', { tripId, token: arrived.data.qr.token }, {
+const reused = await request(m8, '/pin/validate', 'POST', { tripId, pin: arrived.data.pin.codigo }, {
   'x-api-key': apiKey, 'Idempotency-Key': randomUUID(),
 });
-assert.equal(reused.status, 409, 'Otra operación sobre el QR consumido debe obtener conflicto');
+assert.equal(reused.status, 409, 'Otra operación sobre el PIN consumido debe obtener conflicto');
 console.log(JSON.stringify({ status: 'ok', tripId, generationThroughM6: arrived.status,
   validationThroughM6: started.status, tripState: trip.data.estado, reuse: reused.status }));

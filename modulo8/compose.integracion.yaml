@@ -24,8 +24,10 @@ services:
       REDIS_URL: redis://redis:6379
       RABBITMQ_URL: "amqp://${RABBITMQ_USER:-m9}:${RABBITMQ_PASSWORD:-m9-local}@rabbitmq:5672"
       QR_INTERNAL_API_KEY: "${QR_INTERNAL_API_KEY:-}"
-      QR_TTL_SECONDS: "${M8_QR_TTL_SECONDS:-300}"
-      QR_EXPIRED_GRACE_SECONDS: "${M8_QR_EXPIRED_GRACE_SECONDS:-3600}"
+      # PIN de inicio de viaje: 5 minutos de vigencia y 3 intentos.
+      PIN_TTL_SECONDS: "${M8_PIN_TTL_SECONDS:-300}"
+      PIN_EXPIRED_GRACE_SECONDS: "${M8_PIN_EXPIRED_GRACE_SECONDS:-3600}"
+      PIN_MAX_ATTEMPTS: "${M8_PIN_MAX_ATTEMPTS:-3}"
       # Misma clave que M1 (M1_JWT_SECRET); se acepta JWT_SECRET como alternativa.
       M1_JWT_SECRET: "${M1_JWT_SECRET:-${JWT_SECRET:-}}"
       M1_JWT_REQUIRE_EXP: "${M1_JWT_REQUIRE_EXP:-true}"

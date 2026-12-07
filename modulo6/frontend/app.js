@@ -9,7 +9,7 @@ const refreshButton = document.querySelector('#refresh-button');
 
 let trips = [];
 let selectedTripId = null;
-let selectedQr = null;
+let selectedPin = null;
 let noticeTimer;
 
 const stateLabels = {
@@ -90,7 +90,7 @@ function renderDetail() {
     return;
   }
 
-  const qr = selectedQr?.tripId === String(trip.id) ? selectedQr : null;
+  const pin = selectedPin?.tripId === String(trip.id) ? selectedPin : null;
   let action = '<p class="action-title">El recorrido está cerrado</p>';
   if (trip.estado === 'SOLICITADO') {
     action = `
@@ -100,14 +100,14 @@ function renderDetail() {
         <button class="button button-secondary" type="submit">Asignar</button>
       </form>`;
   } else if (trip.estado === 'CONDUCTOR_EN_CAMINO') {
-    action = '<p class="action-title">El conductor está en camino</p><button class="button button-secondary" id="arrival-button" type="button">Registrar arribo y generar QR</button>';
+    action = '<p class="action-title">El conductor está en camino</p><button class="button button-secondary" id="arrival-button" type="button">Registrar arribo y generar PIN</button>';
   } else if (trip.estado === 'ARRIBADO') {
     action = `
-      <p class="action-title">Validar QR para iniciar</p>
-      ${qr ? `<div class="qr-block"><img class="qr-image" src="${escapeHtml(qr.qrDataUrl)}" alt="QR de inicio del viaje"><div class="qr-data"><strong>QR activo</strong><code>${escapeHtml(qr.token)}</code><span>Vence: ${escapeHtml(new Date(qr.expiresAt).toLocaleString('es-AR'))}</span></div></div>` : ''}
-      <button class="button button-secondary" id="refresh-qr-button" type="button">Mostrar QR vigente</button>
+      <p class="action-title">Validar PIN para iniciar</p>
+      ${pin ? `<div class="qr-block"><div class="qr-data"><strong>PIN activo</strong><code>${escapeHtml(pin.codigo)}</code><span>Vence: ${escapeHtml(new Date(pin.expiresAt).toLocaleString('es-AR'))}</span></div></div>` : ''}
+      <button class="button button-secondary" id="refresh-pin-button" type="button">Mostrar PIN vigente</button>
       <form class="action-form" id="start-form">
-        <label>Token QR<input name="token" required autocomplete="off" placeholder="Ingresá el token del QR" value="${escapeHtml(qr?.token ?? '')}"></label>
+        <label>PIN (3 números)<input name="pin" required autocomplete="off" inputmode="numeric" pattern="[0-9]{3}" maxlength="3" placeholder="000"></label>
         <button class="button button-accent" type="submit">Validar e iniciar</button>
       </form>`;
   } else if (trip.estado === 'EN_CURSO') {
@@ -198,7 +198,7 @@ tripList.addEventListener('click', (event) => {
   const row = event.target.closest('[data-trip-id]');
   if (!row) return;
   selectedTripId = row.dataset.tripId;
-  selectedQr = null;
+  selectedPin = null;
   renderTrips();
 });
 
@@ -226,23 +226,23 @@ detailPanel.addEventListener('submit', (event) => {
     runAction(button, async () => {
       await api(`/api/viajes/${encodeURIComponent(trip.id)}/iniciar`, {
         method: 'POST',
-        body: JSON.stringify({ token: String(form.get('token')).trim() }),
+        body: JSON.stringify({ pin: String(form.get('pin')).trim() }),
       });
-      selectedQr = null;
+      selectedPin = null;
       await loadTrips(trip.id);
-      showNotice('QR validado. Viaje iniciado.');
+      showNotice('PIN validado. Viaje iniciado.');
     });
   }
 });
 
 detailPanel.addEventListener('click', (event) => {
-  if (!['arrival-button', 'refresh-qr-button'].includes(event.target.id)) return;
+  if (!['arrival-button', 'refresh-pin-button'].includes(event.target.id)) return;
   const trip = activeTrip();
   if (!trip) return;
   runAction(event.target, async () => {
     const result = await api(`/api/viajes/${encodeURIComponent(trip.id)}/arribo`, { method: 'PUT' });
-    const qr = result.qr;
-    selectedQr = qr ? { ...qr, tripId: String(trip.id) } : null;
+    const pin = result.pin;
+    selectedPin = pin ? { ...pin, tripId: String(trip.id) } : null;
     await loadTrips(trip.id);
     showNotice('Arribo registrado.');
   });

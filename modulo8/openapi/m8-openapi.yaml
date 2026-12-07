@@ -13,8 +13,8 @@ servers:
 tags:
   - name: Notifications
     description: RF8.1. Procesamiento de notificaciones lógicas de viaje.
-  - name: QR
-    description: RF8.2. QR temporal, vencimiento y consumo de un solo uso.
+  - name: PIN
+    description: RF8.2. PIN de inicio de viaje de 3 dígitos, con vencimiento, 3 intentos y consumo de un solo uso.
   - name: Receipts
     description: RF8.3. Emisión, consulta y descarga de comprobantes.
   - name: ReceiptResend
@@ -26,7 +26,7 @@ tags:
 paths:
   /health:
     get:
-      tags: [Notifications, QR, Receipts, Support, NotificationDelivery]
+      tags: [Notifications, PIN, Receipts, Support, NotificationDelivery]
       summary: Health check agregado del servicio M8
       description: Alias de disponibilidad del único servicio HTTP de M8.
       responses:
@@ -36,13 +36,13 @@ paths:
           description: Una dependencia crítica del servicio no está disponible.
   /health/live:
     get:
-      tags: [QR, NotificationDelivery]
+      tags: [PIN, NotificationDelivery]
       summary: Vitalidad del proceso, sin consultar dependencias
       responses:
         '200': { description: Proceso vivo. }
   /health/ready:
     get:
-      tags: [QR, NotificationDelivery]
+      tags: [PIN, NotificationDelivery]
       summary: Disponibilidad del servicio y sus dependencias críticas
       responses:
         '200': { description: Servicio disponible. }
@@ -158,11 +158,14 @@ paths:
       description: Ruta heredada de AE1. En la aplicación integrada devuelve 410 y no genera ni entrega notificaciones. La app independiente de AE1 conserva una simulación para desarrollo. El flujo real de RF8.1 se inicia mediante RabbitMQ y conserva persistencia e idempotencia.
       responses:
         '410': { description: Ruta heredada deshabilitada en la aplicación integrada; usar la integración RabbitMQ. }
-  /qr:
+  /pin:
     post:
-      tags: [QR]
-      summary: Generar un QR temporal
-      description: Devuelve el QR activo del viaje de forma idempotente. El QR codifica sólo un token opaco. Ruta interna para M6.
+      tags: [PIN]
+      summary: Generar el PIN de inicio de viaje
+      description: >-
+        Devuelve un PIN aleatorio de 3 dígitos para el viaje, válido por 5 minutos (PIN_TTL_SECONDS).
+        Si el viaje ya tiene un PIN activo (no usado, no vencido y con intentos disponibles) devuelve
+        ese mismo PIN. Si venció o se agotaron los intentos, genera uno nuevo. Ruta interna para M6.
       security:
         - QrServiceKey: []
       requestBody:
@@ -170,24 +173,28 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/QrGenerationRequest'
+              $ref: '#/components/schemas/PinGenerationRequest'
       responses:
         '201':
-          description: QR generado o QR activo existente devuelto de forma idempotente.
+          description: PIN generado o PIN activo existente devuelto de forma idempotente.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/QrGenerationResponse'
+                $ref: '#/components/schemas/PinGenerationResponse'
         '400': { description: Solicitud inválida. }
         '415': { description: Content-Type no admitido. }
-        '500': { description: Error interno al generar el QR. }
+        '500': { description: Error interno al generar el PIN. }
         '401': { description: Clave interna ausente o inválida. }
-        '503': { description: Almacenamiento de QR no disponible; incluye Retry-After. }
-  /qr/validate:
+        '503': { description: Almacenamiento de PIN (Redis) no disponible; incluye Retry-After. }
+  /pin/validate:
     post:
-      tags: [QR]
-      summary: Validar y consumir un QR
-      description: La validación exitosa consume el QR. M6 debe enviar un Idempotency-Key UUID y repetir la misma clave al reintentar; sólo esa misma operación recupera el 200 si se perdió la respuesta. Otra operación sobre el QR consumido recibe 409.
+      tags: [PIN]
+      summary: Validar y consumir el PIN
+      description: >-
+        Compara el PIN con el guardado en Redis para el viaje. Si es correcto lo consume (no se puede
+        volver a usar). Cada PIN incorrecto descuenta un intento; al tercero el PIN queda anulado y el
+        pasajero debe generar otro. M6 debe enviar un Idempotency-Key UUID y repetir la misma clave al
+        reintentar.
       security:
         - QrServiceKey: []
       parameters:
@@ -201,22 +208,24 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/QrValidationRequest'
+              $ref: '#/components/schemas/PinValidationRequest'
       responses:
         '200':
-          description: QR válido y consumido.
+          description: PIN correcto y consumido.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/QrValidationResponse'
-        '400': { description: Solicitud inválida. }
+                $ref: '#/components/schemas/PinValidationResponse'
+        '400': { description: Solicitud inválida (por ejemplo, el PIN no tiene 3 dígitos). No descuenta intentos. }
         '401': { description: Clave interna ausente o inválida. }
-        '404': { description: QR no encontrado o no corresponde al viaje. }
-        '409': { description: QR ya utilizado por otra operación o Idempotency-Key reutilizada con otros datos. }
-        '410': { description: QR vencido. }
+        '404': { description: El viaje no tiene un PIN activo. }
+        '409': { description: PIN ya utilizado o Idempotency-Key reutilizada con otros datos. }
+        '410': { description: PIN vencido. }
         '415': { description: Content-Type no admitido. }
+        '422': { description: 'PIN incorrecto. error.details incluye {field: attemptsLeft, reason: intentos restantes}.' }
+        '429': { description: Se agotaron los 3 intentos; el PIN quedó anulado. }
         '500': { description: Error interno inesperado. }
-        '503': { description: Almacenamiento de QR no disponible; incluye Retry-After. }
+        '503': { description: Almacenamiento de PIN (Redis) no disponible; incluye Retry-After. }
   /api/v1/receipts:
     post:
       tags: [Receipts]
@@ -651,31 +660,30 @@ components:
       properties:
         token: { type: string, minLength: 1 }
         platform: { type: string, enum: [ANDROID, IOS, WEB], default: ANDROID }
-    QrGenerationRequest:
+    PinGenerationRequest:
       type: object
       additionalProperties: false
       required: [tripId]
       properties:
         tripId: { type: string, minLength: 1 }
-    QrGenerationResponse:
+    PinGenerationResponse:
       type: object
       additionalProperties: false
-      required: [token, qrDataUrl, expiresAt]
+      required: [pin, expiresAt]
       properties:
-        token: { type: string, minLength: 1 }
-        qrDataUrl:
+        pin:
           type: string
-          pattern: '^data:image/png;base64,'
-          description: Data URL PNG que codifica únicamente el token opaco.
+          pattern: '^[0-9]{3}$'
+          description: PIN de 3 dígitos (puede empezar con cero, por ejemplo "007").
         expiresAt: { type: string, format: date-time }
-    QrValidationRequest:
+    PinValidationRequest:
       type: object
       additionalProperties: false
-      required: [tripId, token]
+      required: [tripId, pin]
       properties:
         tripId: { type: string, minLength: 1 }
-        token: { type: string, minLength: 1 }
-    QrValidationResponse:
+        pin: { type: string, pattern: '^[0-9]{3}$' }
+    PinValidationResponse:
       type: object
       additionalProperties: false
       required: [valid]

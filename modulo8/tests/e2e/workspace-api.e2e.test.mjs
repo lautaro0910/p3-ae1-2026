@@ -45,34 +45,42 @@ test("Notifications no presenta la ruta simulada como entrega real en la app int
   assert.equal(body.error.code, "LEGACY_NOTIFICATION_DISABLED");
 });
 
-test("QR se crea, valida y no se puede reutilizar", async () => {
+test("PIN se crea, valida, cuenta intentos y no se puede reutilizar", async () => {
   assert.ok(qrInternalApiKey, "QR_INTERNAL_API_KEY debe estar configurada para la prueba E2E");
-  const tripId = `${gateId}-qr`;
-  const denied = await postJson(`${M8}/qr`, { tripId });
+  const tripId = `${gateId}-pin`;
+  const denied = await postJson(`${M8}/pin`, { tripId });
   assert.equal(denied.response.status, 401);
 
   const qrHeaders = { "x-api-key": qrInternalApiKey };
-  const generated = await postJson(`${M8}/qr`, { tripId }, qrHeaders);
+  const generated = await postJson(`${M8}/pin`, { tripId }, qrHeaders);
   assert.equal(generated.response.status, 201);
-  assert.equal(typeof generated.body.token, "string");
-  assert.match(generated.body.qrDataUrl, /^data:image\/png;base64,/);
+  assert.match(generated.body.pin, /^[0-9]{3}$/);
+  const pin = generated.body.pin;
+
+  const badFormat = await postJson(`${M8}/pin/validate`, { tripId, pin: "12" }, qrHeaders);
+  assert.equal(badFormat.response.status, 400);
+
+  const wrongPin = pin === "000" ? "001" : "000";
+  const wrong = await postJson(`${M8}/pin/validate`, { tripId, pin: wrongPin }, { ...qrHeaders, "Idempotency-Key": randomUUID() });
+  assert.equal(wrong.response.status, 422);
+  assert.equal(wrong.body.error.code, "PIN_INCORRECT");
 
   const operationId = randomUUID();
   const validationHeaders = { ...qrHeaders, "Idempotency-Key": operationId };
-  const validated = await postJson(`${M8}/qr/validate`, { tripId, token: generated.body.token }, validationHeaders);
+  const validated = await postJson(`${M8}/pin/validate`, { tripId, pin }, validationHeaders);
   assert.equal(validated.response.status, 200);
   assert.deepEqual(validated.body, { valid: true });
 
-  const replayed = await postJson(`${M8}/qr/validate`, { tripId, token: generated.body.token }, validationHeaders);
+  const replayed = await postJson(`${M8}/pin/validate`, { tripId, pin }, validationHeaders);
   assert.equal(replayed.response.status, 200);
   assert.deepEqual(replayed.body, { valid: true });
 
-  const reused = await postJson(`${M8}/qr/validate`, { tripId, token: generated.body.token }, {
+  const reused = await postJson(`${M8}/pin/validate`, { tripId, pin }, {
     ...qrHeaders,
     "Idempotency-Key": randomUUID(),
   });
   assert.equal(reused.response.status, 409);
-  assert.equal(reused.body.error.code, "QR_ALREADY_USED");
+  assert.equal(reused.body.error.code, "PIN_ALREADY_USED");
 });
 
 test("Receipts emite, conserva idempotencia, consulta y descarga PDF", async () => {

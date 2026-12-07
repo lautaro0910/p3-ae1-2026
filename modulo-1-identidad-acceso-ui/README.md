@@ -24,9 +24,11 @@ auto activo en M3. Para recibir ofertas, permite la ubicación del navegador.
 
 1. El cliente elige origen y destino y solicita un viaje. El conductor recibe
    la oferta y la acepta.
-2. En el encuentro, el cliente selecciona «Mostrar QR de inicio». El conductor
-   ingresa el código y elige «Validar e iniciar viaje». M6 verifica el rol
-   y la identidad del participante con M1, valida el código con M8 y registra
+2. En el encuentro, el cliente selecciona «Mostrar PIN de inicio» y ve un PIN
+   de 3 números (vale 5 minutos). Se lo dicta al conductor, que lo escribe y
+   elige «Validar PIN e iniciar viaje». El conductor tiene 3 intentos; si los
+   agota o el PIN vence, el cliente toca «Generar PIN nuevo». M6 verifica el rol
+   y la identidad del participante con M1, valida el PIN con M8 y registra
    el inicio. El cronómetro en ambas sesiones usa esa hora de M6. Mientras el
    viaje está en curso, el mapa muestra la última posición compartida por el
    navegador del conductor. En el destino, el conductor confirma la llegada

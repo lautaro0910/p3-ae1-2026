@@ -98,7 +98,7 @@
   padding: 1rem 1.15rem;
 }
 
-.ride-route h2, .ride-vehicle, .ride-qr p, .ride-total {
+.ride-route h2, .ride-vehicle, .ride-pin p, .ride-total {
   display: flex;
   align-items: center;
   gap: .65rem;
@@ -120,7 +120,18 @@
 .ride-form input, .ride-form select { display: block; margin-top: .35rem; }
 .ride-flow :is(button, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .ride-flow button:disabled { opacity: .6; cursor: wait; }
-.ride-qr img { width: 10rem; height: 10rem; margin-bottom: .5rem; border-radius: .5rem; }
+.ride-pin { display: grid; gap: .6rem; justify-items: start; }
+/* PIN grande y con separación entre dígitos para dictarlo sin confusiones. */
+.ride-pin-code {
+  font-size: 3rem;
+  font-weight: 700;
+  letter-spacing: .5em;
+  padding: .4rem 1rem .4rem 1.4rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  font-variant-numeric: tabular-nums;
+}
+.pin-input { font-size: 1.6rem; letter-spacing: .5em; max-width: 9rem; text-align: center; font-variant-numeric: tabular-nums; }
 .ride-total strong { font-size: 1.85rem; }
 .ride-result { font-size: .8rem; overflow-wrap: anywhere; max-width: 100%; }
 .ride-result dd + dt { margin-top: .55rem; }

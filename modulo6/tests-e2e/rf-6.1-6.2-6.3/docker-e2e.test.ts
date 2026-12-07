@@ -80,25 +80,26 @@ describe('E2E Tests - Docker Container', () => {
     }
   }, 180000);
 
-  it('M8 devuelve el mismo QR ante generación repetida y valida single-use', async () => {
+  it('M8 devuelve el mismo PIN ante generación repetida y valida single-use', async () => {
     const tripId = `idempotency-${Date.now()}`;
     const [first, retry] = await Promise.all([
-      axios.post(`${M8_TEST_URL}/qr`, { tripId }, M8_AUTH_CONFIG),
-      axios.post(`${M8_TEST_URL}/qr`, { tripId }, M8_AUTH_CONFIG),
+      axios.post(`${M8_TEST_URL}/pin`, { tripId }, M8_AUTH_CONFIG),
+      axios.post(`${M8_TEST_URL}/pin`, { tripId }, M8_AUTH_CONFIG),
     ]);
 
-    expect(first.data.token).toBe(retry.data.token);
+    expect(first.data.pin).toMatch(/^[0-9]{3}$/);
+    expect(first.data.pin).toBe(retry.data.pin);
     expect(first.data.expiresAt).toBe(retry.data.expiresAt);
 
-    const validation = await axios.post(`${M8_TEST_URL}/qr/validate`, {
+    const validation = await axios.post(`${M8_TEST_URL}/pin/validate`, {
       tripId,
-      token: first.data.token,
+      pin: first.data.pin,
     }, M8_AUTH_CONFIG);
     expect(validation.status).toBe(200);
     expect(validation.data).toEqual({ valid: true });
 
     try {
-      await axios.post(`${M8_TEST_URL}/qr/validate`, { tripId, token: first.data.token }, M8_AUTH_CONFIG);
+      await axios.post(`${M8_TEST_URL}/pin/validate`, { tripId, pin: first.data.pin }, M8_AUTH_CONFIG);
       throw new Error('El segundo consumo debería ser rechazado');
     } catch (error: any) {
       expect(error.response?.status).toBe(409);
@@ -222,18 +223,18 @@ describe('E2E Tests - Docker Container', () => {
       throw new Error(`Arribo devolvió ${error.response?.status}: ${JSON.stringify(error.response?.data)}`);
     });
     expect(arribo.data.viaje.estado).toBe('ARRIBADO');
-    const codigoVerificacion = arribo.data.qr.token;
+    const pin = arribo.data.pin.codigo;
 
     // Iniciar con código válido
     const response = await axios.post(`${API_URL}/viajes/${viaje.data.id}/iniciar`, {
-      codigoVerificacion,
+      pin,
     });
 
     expect(response.status).toBe(200);
     expect(response.data.viaje.estado).toBe('EN_CURSO');
   }, 30000);
 
-  it('RF-6.3: POST /viajes/:id/iniciar - Rechazar código de verificación inválido', async () => {
+  it('RF-6.3: POST /viajes/:id/iniciar - Rechazar PIN incorrecto', async () => {
     const viaje = await axios.post(`${API_URL}/viajes`, {
       clienteId: 'cliente-invalid',
       origen: 'P3',
@@ -249,14 +250,17 @@ describe('E2E Tests - Docker Container', () => {
     const arribo = await axios.put(`${API_URL}/viajes/${viaje.data.id}/arribo`, {});
     expect(arribo.data.viaje.estado).toBe('ARRIBADO');
 
-    // Intentar con código inválido
+    // Intentar con un PIN distinto del generado: 422 e informa los intentos restantes
+    const incorrecto = arribo.data.pin.codigo === '000' ? '001' : '000';
     try {
       await axios.post(`${API_URL}/viajes/${viaje.data.id}/iniciar`, {
-        codigoVerificacion: 'CODIGOINCORRECTO',
+        pin: incorrecto,
       });
-      throw new Error('Debe lanzar un error 401');
+      throw new Error('Debe lanzar un error 422');
     } catch (error: any) {
-      expect(error.response?.status).toBe(401);
+      expect(error.response?.status).toBe(422);
+      expect(error.response?.data?.error?.code).toBe('PIN_INCORRECT');
+      expect(error.response?.data?.error?.attemptsLeft).toBe(2);
     }
   }, 30000);
 
@@ -283,11 +287,11 @@ describe('E2E Tests - Docker Container', () => {
 
     expect(arribo.status).toBe(200);
     expect(arribo.data.viaje.estado).toBe('ARRIBADO');
-    const codigoVerificacion = arribo.data.qr.token;
+    const pin = arribo.data.pin.codigo;
 
     // Paso 4: Iniciar Viaje
     const inicio = await axios.post(`${API_URL}/viajes/${viaje.data.id}/iniciar`, {
-      codigoVerificacion,
+      pin,
     });
 
     expect(inicio.status).toBe(200);

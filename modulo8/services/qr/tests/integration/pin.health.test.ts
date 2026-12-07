@@ -6,7 +6,7 @@
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { createQrRedisClient, isRedisReady, type QrRedisClient } from "../../src/redis-client";
+import { createPinRedisClient, isRedisReady, type PinRedisClient } from "../../src/redis-client";
 import { buildApp } from "../helpers/build-app";
 import { captureLogs } from "../helpers/capture-logs";
 import { connectTestRedisClient } from "../helpers/redis";
@@ -81,7 +81,7 @@ describe("logs del health", () => {
 });
 
 describe("health con Redis real", () => {
-  let client: QrRedisClient;
+  let client: PinRedisClient;
 
   beforeAll(async () => {
     client = await connectTestRedisClient();
@@ -98,7 +98,7 @@ describe("health con Redis real", () => {
   });
 
   it("isRedisReady responde false sin conexión, sin enviar comandos", async () => {
-    const disconnected = createQrRedisClient({ url: "redis://localhost:6390", log: () => {} });
+    const disconnected = createPinRedisClient({ url: "redis://localhost:6390", log: () => {} });
 
     await expect(isRedisReady(disconnected)).resolves.toBe(false);
   });

@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import type { Viaje } from '../models/viaje.model.js';
 import { EstadoViaje } from '../models/viaje.model.js';
-import { generarQR, M8ApiError, validarQR, type GenerarQRResponse } from '../services/qr.service.js';
+import { generarPin, M8ApiError, PIN_PATTERN, validarPin, type GenerarPinResponse } from '../services/pin.service.js';
 import * as viajeRepo from '../repositories/viaje.repository.js';
 import { autorizarQr } from '../services/qr-identity.service.js';
 import { randomUUID } from 'node:crypto';
@@ -21,35 +21,27 @@ import { consultasHistorial, duracionFinalizacion, finalizaciones } from '../../
 class ErrorValidacionFinalizacion extends Error {}
 class ErrorDestinoPendiente extends Error {}
 
-function qrVigente(viaje: Viaje): boolean {
-    return Boolean(
-        viaje.codigoVerificacion &&
-        viaje.qrCode &&
-        viaje.qrExpiresAt &&
-        viaje.qrExpiresAt.getTime() > Date.now()
-    );
+// Respuesta que recibe el pasajero con el PIN de inicio de viaje.
+// El PIN no se guarda en la base de M6: vive solamente en Redis (M8) con su TTL.
+function respuestaPin(pin: GenerarPinResponse) {
+    return { codigo: pin.pin, expiresAt: pin.expiresAt };
 }
 
-async function emitirYGuardarQR(viaje: Viaje): Promise<GenerarQRResponse> {
-    const qr = await generarQR(viaje.id);
-    const expiresAt = new Date(qr.expiresAt);
-    if (Number.isNaN(expiresAt.getTime())) {
-        throw new Error('M8 devolvió una fecha de expiración inválida');
+// Mensajes para el conductor según el error de validación que informa M8.
+const MENSAJES_ERROR_PIN: Record<string, string> = {
+    PIN_INCORRECT: 'El PIN no es correcto.',
+    PIN_TOO_MANY_ATTEMPTS: 'Se agotaron los 3 intentos. Pedile al pasajero que genere un PIN nuevo.',
+    PIN_EXPIRED: 'El PIN venció. Pedile al pasajero que genere uno nuevo.',
+    PIN_NOT_FOUND: 'El pasajero todavía no generó el PIN.',
+    PIN_ALREADY_USED: 'El PIN ya fue utilizado.',
+};
+
+function mensajeErrorPin(error: M8ApiError): string {
+    if (error.code === 'PIN_INCORRECT' && error.attemptsLeft !== undefined) {
+        const restantes = error.attemptsLeft === 1 ? 'Te queda 1 intento' : `Te quedan ${error.attemptsLeft} intentos`;
+        return `El PIN no es correcto. ${restantes}.`;
     }
-
-    await viajeRepo.actualizarQR(viaje.id, {
-        token: qr.token,
-        qrDataUrl: qr.qrDataUrl,
-        expiresAt,
-    });
-    viaje.codigoVerificacion = qr.token;
-    viaje.qrCode = qr.qrDataUrl;
-    viaje.qrExpiresAt = expiresAt;
-    return qr;
-}
-
-function respuestaQR(qr: GenerarQRResponse) {
-    return { token: qr.token, qrDataUrl: qr.qrDataUrl, expiresAt: qr.expiresAt };
+    return MENSAJES_ERROR_PIN[error.code] ?? 'No se pudo validar el PIN.';
 }
 
 function parsePositiveInteger(value: unknown, nombre: string): number | null {
@@ -625,20 +617,21 @@ export const registrarArribo = async (req: Request, res: Response): Promise<any>
     }
     if (!await autorizarQr(req, res, viaje, 'CLIENTE')) return;
 
-    let reintentoQR = viaje.estado === EstadoViaje.ARRIBADO;
-    if (!reintentoQR && viaje.estado !== EstadoViaje.CONDUCTOR_EN_CAMINO) {
+    // Si el viaje ya está ARRIBADO, el pasajero está pidiendo de nuevo (o renovando) el PIN.
+    const reintentoPin = viaje.estado === EstadoViaje.ARRIBADO;
+    if (!reintentoPin && viaje.estado !== EstadoViaje.CONDUCTOR_EN_CAMINO) {
         return res.status(400).json({
             error: `Transición inválida. El estado actual es ${viaje.estado}`
         });
     }
 
-    if (!reintentoQR && !viaje.conductorId) {
+    if (!reintentoPin && !viaje.conductorId) {
         return res.status(400).json({
             error: 'El viaje no tiene conductor asignado'
         });
     }
 
-    if (!reintentoQR) {
+    if (!reintentoPin) {
         try {
             const estadoConductor = await Promise.race([
                 consultarEstadoConductor(viaje.conductorId!),
@@ -697,27 +690,25 @@ export const registrarArribo = async (req: Request, res: Response): Promise<any>
         }
     }
 
-    let qr: GenerarQRResponse;
+    // M8 devuelve el PIN activo del viaje o, si venció o se agotaron los intentos, uno nuevo.
+    // Por eso el pasajero puede volver a llamar a este endpoint para renovar el PIN.
+    let pin: GenerarPinResponse;
     try {
-        qr = qrVigente(viaje) ? {
-            token: viaje.codigoVerificacion!,
-            qrDataUrl: viaje.qrCode!,
-            expiresAt: viaje.qrExpiresAt!.toISOString(),
-        } : await emitirYGuardarQR(viaje);
+        pin = await generarPin(viaje.id);
     } catch (error) {
         if (error instanceof M8ApiError) {
             if (error.retryAfter) res.setHeader('Retry-After', error.retryAfter);
             return res.status(error.status >= 500 ? 503 : error.status)
                 .json({ error: { code: error.code } });
         }
-        console.error('ERROR EN generar/guardar QR:', error);
-        return res.status(503).json({ error: 'No se pudo preparar el QR del viaje' });
+        console.error('ERROR EN generar PIN:', error);
+        return res.status(503).json({ error: 'No se pudo preparar el PIN del viaje' });
     }
 
     return res.json({
         mensaje: 'El conductor ha arribado',
         viaje,
-        qr: respuestaQR(qr),
+        pin: respuestaPin(pin),
     });
 };
 
@@ -726,7 +717,7 @@ export const iniciarViaje = async (req: Request, res: Response): Promise<any> =>
     if (typeof id !== 'string') {
         return res.status(400).json({ error: 'Falta el id del viaje en la URL' });
     }
-    const codigoVerificacion = req.body?.codigoVerificacion || req.body?.token;
+    const pin = req.body?.pin;
 
     let viaje;
     try {
@@ -744,52 +735,37 @@ export const iniciarViaje = async (req: Request, res: Response): Promise<any> =>
         return res.status(400).json({ error: `No puedes iniciar el viaje en este momento. Estado actual: ${viaje.estado}` });
     }
 
-    if (
-        typeof codigoVerificacion !== 'string' ||
-        codigoVerificacion.length === 0 ||
-        (qrVigente(viaje) && codigoVerificacion !== viaje.codigoVerificacion)
-    ) {
-        return res.status(401).json({ error: { code: 'QR_INVALID' } });
+    // El formato se controla antes de llamar a M8: un PIN mal escrito (letras, 2 o 4 dígitos)
+    // no gasta intentos.
+    if (typeof pin !== 'string' || !PIN_PATTERN.test(pin)) {
+        return res.status(400).json({
+            error: { code: 'PIN_INVALID_FORMAT', message: 'El PIN debe tener exactamente 3 números.' },
+        });
     }
 
+    // Toda la validación (PIN correcto, vencimiento e intentos) la hace M8 contra Redis en una
+    // sola operación atómica. M6 no compara el PIN por su cuenta: si lo hiciera, los intentos
+    // rechazados acá no se contarían y se podría probar los 1000 PIN sin límite.
     try {
-        const resultado = await validarQR(id, codigoVerificacion);
+        const resultado = await validarPin(id, pin);
         if (resultado.valid !== true) {
-            return res.status(401).json({ error: { code: 'QR_INVALID' } });
+            return res.status(422).json({ error: { code: 'PIN_INCORRECT', message: 'El PIN no es correcto.' } });
         }
     } catch (error) {
         if (error instanceof M8ApiError) {
-            const qrNeedsRefresh =
-                (error.status === 409 && error.code === 'QR_ALREADY_USED') ||
-                (error.status === 410 && error.code === 'QR_EXPIRED');
-            if (qrNeedsRefresh) {
-                let viajeActual: Viaje | null;
-                try {
-                    viajeActual = await viajeRepo.buscarPorId(id);
-                } catch {
-                    return res.status(503).json({ error: 'Base de datos no disponible, intente más tarde' });
-                }
-
-                if (viajeActual?.estado === EstadoViaje.ARRIBADO) {
-                    try {
-                        const qrNuevo = await emitirYGuardarQR(viajeActual);
-                        return res.status(error.status).json({
-                            error: { code: error.code },
-                            qr: respuestaQR(qrNuevo),
-                        });
-                    } catch (refreshError) {
-                        if (refreshError instanceof M8ApiError && refreshError.retryAfter) {
-                            res.setHeader('Retry-After', refreshError.retryAfter);
-                        }
-                        return res.status(503).json({ error: { code: 'M8_UNAVAILABLE' } });
-                    }
-                }
-            }
             if (error.retryAfter) res.setHeader('Retry-After', error.retryAfter);
-            const status = error.status >= 500 ? 503 : error.status;
-            return res.status(status).json({ error: { code: error.code } });
+            if (error.status >= 500) {
+                return res.status(503).json({ error: { code: error.code, message: 'No se pudo validar el PIN. Volvé a intentar.' } });
+            }
+            return res.status(error.status).json({
+                error: {
+                    code: error.code,
+                    message: mensajeErrorPin(error),
+                    ...(error.attemptsLeft !== undefined ? { attemptsLeft: error.attemptsLeft } : {}),
+                },
+            });
         }
-        return res.status(503).json({ error: { code: 'M8_UNAVAILABLE' } });
+        return res.status(503).json({ error: { code: 'M8_UNAVAILABLE', message: 'No se pudo validar el PIN. Volvé a intentar.' } });
     }
 
     try {

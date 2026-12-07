@@ -126,7 +126,7 @@ test('readiness informa 503 si una consulta de módulo falla, sin afectar livene
 
 test('expone /metrics en formato Prometheus, clasifica por RF y excluye /health del ruido de negocio', async () => {
   const qr = createModule('qr');
-  qr.router.post('/qr', (_req, res) => res.status(201).json({ token: 'tok-1' }));
+  qr.router.post('/pin', (_req, res) => res.status(201).json({ pin: '042' }));
   const delivery = createModule('delivery');
   delivery.router.post('/devices/tokens', (_req, res) => res.status(201).json({ ok: true }));
   const receipts = createModule('receipts');
@@ -159,7 +159,7 @@ test('expone /metrics en formato Prometheus, clasifica por RF y excluye /health 
 
   try {
     await fetch(`${server.url}/health/live`);
-    await fetch(`${server.url}/qr`, { method: 'POST' });
+    await fetch(`${server.url}/pin`, { method: 'POST' });
     await fetch(`${server.url}/devices/tokens`, { method: 'POST' });
     await fetch(`${server.url}/api/v1/receipts/trip-dynamic-999/pdf`);
 
@@ -168,10 +168,10 @@ test('expone /metrics en formato Prometheus, clasifica por RF y excluye /health 
     const body = await metricsRes.text();
 
     assert.match(body, /nodejs_/);
-    assert.match(body, /http_requests_total\{[^}]*route="\/qr"[^}]*rf="RF8\.2"/);
+    assert.match(body, /http_requests_total\{[^}]*route="\/pin"[^}]*rf="RF8\.2"/);
     assert.match(body, /http_requests_total\{[^}]*route="\/devices\/tokens"[^}]*rf="RF8\.7"/);
     assert.match(body, /http_requests_total\{[^}]*route="\/api\/v1\/receipts\/:tripId\/pdf"[^}]*rf="RF8\.3"/);
-    assert.match(body, /m8_business_operations_total\{[^}]*rf="RF8\.2"[^}]*operation="Generación de código QR"/);
+    assert.match(body, /m8_business_operations_total\{[^}]*rf="RF8\.2"[^}]*operation="Generación de PIN"/);
     assert.match(body, /# HELP m8_storage_size_bytes/);
     assert.doesNotMatch(body, /m8_notification_delivery_attempts_total/);
     assert.doesNotMatch(body, /route="\/health\/live"/);

@@ -258,18 +258,6 @@ export async function buscarPorRideRequestId(rideRequestId?: string, idempotency
     return rows.length > 0 ? mapRow(rows[0]) : null;
 }
 
-export async function actualizarQR(
-    id: string,
-    qr: { token: string; qrDataUrl: string; expiresAt: Date }
-): Promise<void> {
-    await pool.query(
-        `UPDATE viajes
-         SET codigo_verificacion = $1, qr_data_url = $2, qr_expires_at = $3
-         WHERE id = $4`,
-        [qr.token, qr.qrDataUrl, qr.expiresAt, id]
-    );
-}
-
 export async function marcarArribado(id: string): Promise<boolean> {
     await ensureExtensionSchema();
     const client = await pool.connect();

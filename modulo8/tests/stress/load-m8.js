@@ -103,14 +103,14 @@ export default function (data) {
   } else if (selected === 'qr') {
     const tripId = `load-${runId}-${__VU}-${__ITER}`;
     const headers = { ...json, 'x-api-key': __ENV.QR_INTERNAL_API_KEY };
-    const created = http.post(`${base}/qr`, JSON.stringify({ tripId }), { headers, tags: { rf: 'RF8.2' } });
-    valid(created, 'RF8.2 genera QR', 201, (result) => Boolean(result.json('token')));
+    const created = http.post(`${base}/pin`, JSON.stringify({ tripId }), { headers, tags: { rf: 'RF8.2' } });
+    valid(created, 'RF8.2 genera PIN', 201, (result) => /^[0-9]{3}$/.test(result.json('pin')));
     if (created.status === 201) {
-      const body = JSON.stringify({ tripId, token: created.json('token') });
+      const body = JSON.stringify({ tripId, pin: created.json('pin') });
       const key = operationId(tripId);
-      valid(http.post(`${base}/qr/validate`, body, {
+      valid(http.post(`${base}/pin/validate`, body, {
         headers: { ...headers, 'Idempotency-Key': key }, tags: { rf: 'RF8.2' },
-      }), 'RF8.2 valida QR', 200, (result) => result.json('valid') === true);
+      }), 'RF8.2 valida PIN', 200, (result) => result.json('valid') === true);
     }
   } else if (selected === 'receipts') {
     valid(http.get(`${base}/api/v1/receipts/${data.tripId}/pdf`, {

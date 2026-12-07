@@ -14,7 +14,7 @@ El `docker-compose.yml` de la raiz levanta el stack comun con todos los modulos 
 | M5 Solicitud y despacho | [`modulo-5`](modulo-5) | 3005 | `/health` |
 | M6 Viajes | [`modulo6`](modulo6) | 15000 (cancelacion 15001, fachada 15002) | `/health` |
 | M7 Tarifas y pagos | [`modulo7`](modulo7) | 17000 | `/health` |
-| M8 QR, comprobantes y notificaciones | [`modulo8`](modulo8) | 18000 | `/health/live` |
+| M8 PIN de inicio, comprobantes y notificaciones | [`modulo8`](modulo8) | 18000 | `/health/live` |
 | M9 Reservas programadas | [`M9-ReservasProgramadas`](M9-ReservasProgramadas) | 3000 | `/health` |
 
 Los detalles de cada modulo (endpoints, variables, pruebas) estan en el README de su carpeta.
@@ -76,7 +76,7 @@ por separado. Evitá distribuir archivos que contengan credenciales personales.
 
 ## Test integral
 
-[`tests-integracion/flujo-completo.e2e.mjs`](tests-integracion/flujo-completo.e2e.mjs) recorre un viaje completo con los servicios reales de los 9 modulos: registro, ubicacion del conductor, pedido, asignacion, inicio con QR, finalizacion, pago y comprobante.
+[`tests-integracion/flujo-completo.e2e.mjs`](tests-integracion/flujo-completo.e2e.mjs) recorre un viaje completo con los servicios reales de los 9 modulos: registro, ubicacion del conductor, pedido, asignacion, inicio con PIN de 3 digitos, finalizacion, pago y comprobante.
 
 ```sh
 node --env-file=.env --test tests-integracion/flujo-completo.e2e.mjs

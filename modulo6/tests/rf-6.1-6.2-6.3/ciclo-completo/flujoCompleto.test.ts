@@ -14,21 +14,9 @@ vi.mock('../../../src/rf-6.1-6.2-6.3/services/conductor.service', () => ({
     habilitado: true,
   })),
 }));
-vi.mock('../../../src/rf-6.1-6.2-6.3/services/qr.service.js', () => {
-  const codigos = new Map<string, string>();
-  return {
-    generarQR: vi.fn(async (tripId: string) => {
-      const token = `TEST-${tripId}`;
-      codigos.set(tripId, token);
-      return { token, qrDataUrl: 'data:image/png;base64,test', expiresAt: new Date(Date.now() + 300_000).toISOString() };
-    }),
-    validarQR: vi.fn(async (tripId: string, codigo: string) => {
-      return codigos.get(tripId) === codigo
-        ? { valid: true }
-        : { valid: false };
-    }),
-  };
-});
+// Simula M8 (PIN de 3 dígitos en Redis con TTL y 3 intentos).
+vi.mock('../../../src/rf-6.1-6.2-6.3/services/pin.service.js', async () =>
+  (await import('../datos-prueba/m8-pin.mock.js')).crearMockPinM8());
 
 describe('Ciclo Completo del Viaje', () => {
 
@@ -64,9 +52,9 @@ describe('Ciclo Completo del Viaje', () => {
 
     expect(res3.statusCode).toBe(200);
     expect(res3.data.viaje.estado).toBe('ARRIBADO');
-    const codigoValido = res3.data.qr.token;
+    const codigoValido = res3.data.pin.codigo;
 
-    const req4 = mockRequest({ codigoVerificacion: codigoValido }, { id: viajeId });
+    const req4 = mockRequest({ pin: codigoValido }, { id: viajeId });
     const res4 = mockResponse();
     await iniciarViaje(req4 as any, res4 as any);
 
@@ -118,10 +106,10 @@ describe('Ciclo Completo del Viaje', () => {
     await registrarArribo(req3 as any, res3 as any);
 
     expect(res3.data.viaje.clienteId).toBe(clienteId);
-    const codigoValido = res3.data.qr.token;
-    expect(res3.data.viaje.codigoVerificacion).toBe(codigoValido);
+    const codigoValido = res3.data.pin.codigo;
+    expect(codigoValido).toMatch(/^[0-9]{3}$/);
 
-    const req4 = mockRequest({ codigoVerificacion: codigoValido }, { id: viajeId });
+    const req4 = mockRequest({ pin: codigoValido }, { id: viajeId });
     const res4 = mockResponse();
     await iniciarViaje(req4 as any, res4 as any);
 

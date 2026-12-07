@@ -3,11 +3,11 @@ import express, { type Express } from "express";
 import { createHealthRouter, type DependencyCheck } from "./health";
 import { errorHandler } from "./http/error-handler";
 import { requestContext } from "./http/request-context";
-import { registerQrRoutes } from "./qr.controller";
-import type { QrService } from "./qr.service";
+import { registerPinRoutes } from "./qr.controller";
+import type { PinService } from "./qr.service";
 
 export interface AppDeps {
-  readonly qrService: QrService;
+  readonly pinService: PinService;
   readonly internalApiKey?: string;
   // Comprobación de disponibilidad de Redis para /health/ready.
   readonly checkRedis: DependencyCheck;
@@ -22,7 +22,7 @@ export function createApp(deps: AppDeps): Express {
   app.use(requestContext);
   app.use(express.json());
   app.use(createHealthRouter(deps.checkRedis));
-  registerQrRoutes(app, deps.qrService, deps.internalApiKey);
+  registerPinRoutes(app, deps.pinService, deps.internalApiKey);
   app.use(errorHandler);
 
   return app;

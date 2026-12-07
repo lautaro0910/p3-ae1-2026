@@ -41,7 +41,7 @@ Si el equipo ya tiene un `.env` en la raíz, agregar allí las variables de la
 plantilla y omitir `--env-file` en los comandos siguientes. Todos deben levantar
 el proyecto con el mismo archivo de configuración.
 
-## Levantar M8 y probar QR con M6
+## Levantar M8 y probar el PIN con M6
 
 Compose exige la clave JWT común (`M1_JWT_SECRET`) al leer los archivos de M1,
 M3 y M5, incluso si se seleccionan servicios de otros módulos. Las contraseñas
@@ -61,12 +61,12 @@ docker compose --env-file modulo8/.env.integracion up -d --build --wait m8-app m
 - API M8 desde el host: `http://localhost:18000`.
 - API M8 desde M6: `http://m8-app:3000`.
 - API M6 desde el host: `http://localhost:15000`.
-- Generación QR: `POST /qr` con `x-api-key`.
-- Validación QR: `POST /qr/validate` con `x-api-key` e `Idempotency-Key`.
+- Generación del PIN: `POST /pin` con `x-api-key`.
+- Validación del PIN: `POST /pin/validate` con `x-api-key` e `Idempotency-Key`.
 
 No usar el `localhost` del host como URL interna entre contenedores.
 M6 ya configura `M8_URL=http://m8-app:3000` y toma `M8_QR_API_KEY` de
-`QR_INTERNAL_API_KEY`. M8 conserva sus rutas originales.
+`QR_INTERNAL_API_KEY` (se conservan esos nombres de variables).
 
 Con las dependencias Node de M8 instaladas:
 
@@ -76,9 +76,9 @@ node tests/e2e/shared-compose-qr.mjs
 ```
 
 El escenario registra un cliente y un conductor en M1, habilita al conductor en
-M3, crea el viaje, asigna conductor, registra el arribo en M6, obtiene el QR de
+M3, crea el viaje, asigna conductor, registra el arribo en M6, obtiene el PIN de
 M8 y lo valida al iniciar el viaje. Comprueba el estado `EN_CURSO` en M6 y un
-409 ante otro consumo del mismo QR en M8. Todos los módulos son reales; inserta
+409 ante otro consumo del mismo PIN en M8. Todos los módulos son reales; inserta
 registros de prueba y no borra datos.
 
 ## Comprobante PDF (RF-8.3) con el viaje real

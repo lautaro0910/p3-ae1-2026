@@ -43,10 +43,10 @@ describe("X-Correlation-Id vía HTTP", () => {
   });
 
   it("devuelve el header recibido si es válido y lo usa en todos los logs de la solicitud", async () => {
-    const app = buildApp({ log: createLogger("qr") });
+    const app = buildApp({ log: createLogger("pin") });
 
     const response = await request(app)
-      .post("/qr")
+      .post("/pin")
       .set(CORRELATION_HEADER, "corr-e2e-001")
       .send({ tripId: "trip-demo-001" });
 
@@ -54,7 +54,7 @@ describe("X-Correlation-Id vía HTTP", () => {
     expect(response.headers["x-correlation-id"]).toBe("corr-e2e-001");
     expect(response.body).not.toHaveProperty("correlationId");
     const entries = logs.entries();
-    expect(entries.map((entry) => entry.message)).toEqual(["QR emitido", "solicitud atendida"]);
+    expect(entries.map((entry) => entry.message)).toEqual(["PIN emitido", "solicitud atendida"]);
     for (const entry of entries) {
       expect(entry.correlationId).toBe("corr-e2e-001");
     }
@@ -62,7 +62,7 @@ describe("X-Correlation-Id vía HTTP", () => {
 
   it("reemplaza un header inválido por un UUID nuevo", async () => {
     const response = await request(buildApp())
-      .post("/qr")
+      .post("/pin")
       .set(CORRELATION_HEADER, "valor con espacios")
       .send({ tripId: "trip-demo-001" });
 
@@ -70,7 +70,7 @@ describe("X-Correlation-Id vía HTTP", () => {
   });
 
   it("genera un UUID cuando no viene el header, también en respuestas de error", async () => {
-    const response = await request(buildApp()).post("/qr").send({});
+    const response = await request(buildApp()).post("/pin").send({});
 
     expect(response.status).toBe(400);
     expect(response.headers["x-correlation-id"]).toMatch(UUID_PATTERN);
@@ -78,7 +78,7 @@ describe("X-Correlation-Id vía HTTP", () => {
   });
 
   it("registra cada solicitud con método, ruta sin query, estado y duración", async () => {
-    await request(buildApp()).post("/qr/validate?debug=1").send({ tripId: "trip-1", token: "no-existe" });
+    await request(buildApp()).post("/pin/validate?debug=1").send({ tripId: "trip-1", pin: "123" });
 
     expect(logs.entries()).toEqual([
       expect.objectContaining({
@@ -86,7 +86,7 @@ describe("X-Correlation-Id vía HTTP", () => {
         component: "http",
         message: "solicitud atendida",
         method: "POST",
-        path: "/qr/validate",
+        path: "/pin/validate",
         status: 404,
         durationMs: expect.any(Number),
         correlationId: expect.stringMatching(UUID_PATTERN),

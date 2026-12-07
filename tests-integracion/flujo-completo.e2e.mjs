@@ -9,7 +9,7 @@
 //   M5  recibe la solicitud del pasajero, encuentra al conductor y, cuando acepta la oferta,
 //       crea y asigna el viaje en M6.
 //   M6  ciclo de vida del viaje: arribo, inicio, finalización e historial de transiciones.
-//   M8  genera y valida el QR del inicio y emite el comprobante del viaje finalizado.
+//   M8  genera y valida el PIN de inicio (3 dígitos, en Redis) y emite el comprobante del viaje finalizado.
 //   M7  tarifa y pago de la finalización (efectivo por defecto o tarjeta de prueba).
 //   RabbitMQ (infraestructura de M9): ninguna cola de mensajes muertos crece durante la prueba.
 //
@@ -385,15 +385,20 @@ describe('Flujo integral: login, pedido, viaje, pago y comprobante por los 9 mó
     s.tripId = viaje.id;
   });
 
-  test('8. M6 + M8: arribo con QR e inicio validado; M4 marca al conductor ocupado', async () => {
+  test('8. M6 + M8: arribo con PIN e inicio validado; M4 marca al conductor ocupado', async () => {
     clearInterval(s.heartbeat);
     const arribo = await pedir(M6, `/api/viajes/${s.tripId}/arribo`, { method: 'PUT', token: s.pasajero.token, body: {} });
     assert.equal(arribo.status, 200, `M6 arribo: ${mostrar(arribo)}`);
-    assert.ok(arribo.data.qr?.token, 'M8 debe emitir el QR del viaje');
-    const inicio = await pedir(M6, `/api/viajes/${s.tripId}/iniciar`, { method: 'POST', token: s.conductor.token, body: { codigoVerificacion: arribo.data.qr.token } });
+    const pin = arribo.data.pin?.codigo;
+    assert.match(pin ?? '', /^[0-9]{3}$/, 'M8 debe emitir un PIN de 3 dígitos');
+    const incorrecto = pin === '000' ? '001' : '000';
+    const fallido = await pedir(M6, `/api/viajes/${s.tripId}/iniciar`, { method: 'POST', token: s.conductor.token, body: { pin: incorrecto } });
+    assert.equal(fallido.status, 422, `Un PIN incorrecto debe rechazarse: ${mostrar(fallido)}`);
+    assert.equal(fallido.data?.error?.attemptsLeft, 2, 'Quedan 2 intentos tras el primer error');
+    const inicio = await pedir(M6, `/api/viajes/${s.tripId}/iniciar`, { method: 'POST', token: s.conductor.token, body: { pin } });
     assert.equal(inicio.status, 200, `M6 inicio: ${mostrar(inicio)}`);
-    const reuso = await pedir(M6, `/api/viajes/${s.tripId}/iniciar`, { method: 'POST', token: s.conductor.token, body: { codigoVerificacion: arribo.data.qr.token } });
-    assert.notEqual(reuso.status, 200, 'El QR de M8 no debe servir dos veces');
+    const reuso = await pedir(M6, `/api/viajes/${s.tripId}/iniciar`, { method: 'POST', token: s.conductor.token, body: { pin } });
+    assert.notEqual(reuso.status, 200, 'El PIN de M8 no debe servir dos veces');
     await conductorDisponibleEnM4(s.conductor.userId, false, s.origenProgramado);
   });
 

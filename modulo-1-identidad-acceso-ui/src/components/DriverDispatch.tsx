@@ -11,8 +11,8 @@ import TripClock from './TripClock'
 import DriverVehicles from './DriverVehicles'
 import './DriverDispatch.css'
 
-type QRDetector = new (options: { formats: string[] }) => { detect(image: ImageBitmap): Promise<{ rawValue: string }[]> }
-const qrDetector = (globalThis as typeof globalThis & { BarcodeDetector?: QRDetector }).BarcodeDetector
+// PIN de inicio de viaje: exactamente 3 números.
+const PIN_PATTERN = /^[0-9]{3}$/
 
 interface Assignment {
   offer?: Offer
@@ -166,29 +166,17 @@ export default function DriverDispatch({ driver, onBack, onSessionExpired }: { d
     }
   }
 
-  async function readQrPhoto(file: File) {
-    if (!qrDetector) return
-    await perform('Leyendo QR…', async () => {
-      const image = await createImageBitmap(file)
-      try {
-        const [code] = await new qrDetector({ formats: ['qr_code'] }).detect(image)
-        if (!code?.rawValue) throw new Error('No se pudo leer el QR. Probá otra foto o ingresá el código del pasajero.')
-        setStartCode(code.rawValue)
-      } finally {
-        image.close()
-      }
-    })
-  }
-
-  async function startAssignedTrip(tripId: string, code: string) {
-    await perform('Validando código…', async () => {
+  async function startAssignedTrip(tripId: string, pin: string) {
+    await perform('Validando PIN…', async () => {
       const path = '/api/viajes/' + encodeURIComponent(tripId)
       try {
         const { viaje } = await request<{ viaje: Pick<Trip, 'estado'> }>('M6', path + '/iniciar', {
-          method: 'POST', token, body: { codigoVerificacion: code.trim() },
+          method: 'POST', token, body: { pin },
         })
         setTrip((current) => current?.id === tripId ? { ...current, estado: viaje.estado } : current)
       } catch (error) {
+        // PIN incorrecto o intentos agotados: se borra lo escrito para que vuelva a ingresarlo.
+        if (error instanceof FlowError && (error.code === 'PIN_INCORRECT' || error.code === 'PIN_TOO_MANY_ATTEMPTS')) setStartCode('')
         if (!(error instanceof FlowError) || ![0, 502, 503, 504].includes(error.status)) throw error
         const current = await request<Trip>('M6', path, { token }).catch(() => undefined)
         if (current?.estado !== 'EN_CURSO') throw error
@@ -361,21 +349,14 @@ export default function DriverDispatch({ driver, onBack, onSessionExpired }: { d
         )}
         {trip?.estado === 'ARRIBADO' && <form className="ride-form" key={`start-${trip.id}`} onSubmit={(event) => {
           event.preventDefault()
-          if (startCode.trim()) void startAssignedTrip(trip.id, startCode)
+          if (PIN_PATTERN.test(startCode)) void startAssignedTrip(trip.id, startCode)
         }}>
-          <label htmlFor="trip-start-code">Código de inicio del pasajero</label>
-          <p className="ride-muted">Ingresá el código que muestra el pasajero.</p>
-          {qrDetector && <label>Leer QR con una foto
-            <input className="input-field" type="file" accept="image/*" capture="environment" disabled={Boolean(busy)}
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0]
-                event.currentTarget.value = ''
-                if (file) void readQrPhoto(file)
-              }} />
-          </label>}
-          <input id="trip-start-code" className="input-field" autoComplete="off" value={startCode}
-            onChange={(event) => setStartCode(event.target.value)} required />
-          <button className="btn-primary" type="submit" disabled={Boolean(busy) || !startCode.trim()}>Validar e iniciar viaje</button>
+          <label htmlFor="trip-start-code">PIN de inicio del pasajero</label>
+          <p className="ride-muted">Pedile al pasajero el PIN de 3 números que ve en su pantalla. Tenés 3 intentos.</p>
+          <input id="trip-start-code" className="input-field pin-input" autoComplete="one-time-code" inputMode="numeric"
+            pattern="[0-9]{3}" maxLength={3} placeholder="000" value={startCode}
+            onChange={(event) => setStartCode(event.target.value.replace(/\D/g, '').slice(0, 3))} required />
+          <button className="btn-primary" type="submit" disabled={Boolean(busy) || !PIN_PATTERN.test(startCode)}>Validar PIN e iniciar viaje</button>
         </form>}
         {cancellable && trip && <TripCancellation key={`cancel-${trip.id}`} trip={trip} actor="conductor" token={token} disabled={Boolean(busy)}
           onCancelled={(cancelledTrip) => {

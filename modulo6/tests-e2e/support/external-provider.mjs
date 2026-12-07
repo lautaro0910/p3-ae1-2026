@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 const provider = process.env.PROVIDER;
 const apiKey = process.env.INTERNAL_API_KEY;
 const payments = new Map();
-const qrs = new Map();
+const pins = new Map();
 const validationOperations = new Map();
 
 const server = createServer(async (request, response) => {
@@ -19,31 +19,40 @@ const server = createServer(async (request, response) => {
     return send(200, { status: 'ok' });
   }
 
-  if (provider === 'm8' && request.method === 'POST' && request.url === '/qr') {
+  // Doble de M8: PIN de 3 dígitos por viaje, 5 minutos de vigencia y 3 intentos.
+  if (provider === 'm8' && request.method === 'POST' && request.url === '/pin') {
     if (request.headers['x-api-key'] !== apiKey) return send(401, { error: { code: 'UNAUTHORIZED' } });
     if (typeof body.tripId !== 'string' || !body.tripId) return send(400, { error: { code: 'TRIP_ID_REQUIRED' } });
-    let qr = qrs.get(body.tripId);
-    if (!qr || qr.used || Date.parse(qr.expiresAt) <= Date.now()) {
-      qr = {
-        token: `e2e-${body.tripId}-${Date.now()}`,
+    let pin = pins.get(body.tripId);
+    if (!pin || pin.used || pin.failed >= 3 || Date.parse(pin.expiresAt) <= Date.now()) {
+      pin = {
+        pin: String(Math.floor(Math.random() * 1000)).padStart(3, '0'),
         expiresAt: new Date(Date.now() + 300_000).toISOString(),
         used: false,
+        failed: 0,
       };
-      qrs.set(body.tripId, qr);
+      pins.set(body.tripId, pin);
     }
-    return send(201, { token: qr.token, qrDataUrl: 'data:image/png;base64,dGVzdA==', expiresAt: qr.expiresAt });
+    return send(201, { pin: pin.pin, expiresAt: pin.expiresAt });
   }
 
-  if (provider === 'm8' && request.method === 'POST' && request.url === '/qr/validate') {
+  if (provider === 'm8' && request.method === 'POST' && request.url === '/pin/validate') {
     if (request.headers['x-api-key'] !== apiKey) return send(401, { error: { code: 'UNAUTHORIZED' } });
     const operationId = request.headers['idempotency-key'];
     const prior = operationId ? validationOperations.get(operationId) : undefined;
     if (prior) return send(prior.status, prior.body);
-    const qr = qrs.get(body.tripId);
-    if (!qr || qr.token !== body.token) return send(404, { error: { code: 'QR_NOT_FOUND' } });
-    if (qr.used) return send(409, { error: { code: 'QR_ALREADY_USED' } });
-    if (Date.parse(qr.expiresAt) <= Date.now()) return send(410, { error: { code: 'QR_EXPIRED' } });
-    qr.used = true;
+    const pin = pins.get(body.tripId);
+    if (!pin) return send(404, { error: { code: 'PIN_NOT_FOUND' } });
+    if (pin.used) return send(409, { error: { code: 'PIN_ALREADY_USED' } });
+    if (Date.parse(pin.expiresAt) <= Date.now()) return send(410, { error: { code: 'PIN_EXPIRED' } });
+    if (pin.failed >= 3) return send(429, { error: { code: 'PIN_TOO_MANY_ATTEMPTS' } });
+    if (pin.pin !== body.pin) {
+      pin.failed += 1;
+      const left = 3 - pin.failed;
+      if (left === 0) return send(429, { error: { code: 'PIN_TOO_MANY_ATTEMPTS' } });
+      return send(422, { error: { code: 'PIN_INCORRECT', details: [{ field: 'attemptsLeft', reason: String(left) }] } });
+    }
+    pin.used = true;
     const result = { status: 200, body: { valid: true } };
     if (operationId) validationOperations.set(operationId, result);
     return send(result.status, result.body);

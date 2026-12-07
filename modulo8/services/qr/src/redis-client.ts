@@ -1,9 +1,9 @@
 import { createClient } from "redis";
 
 import { createLogger, type Logger } from "./observability/logger";
-import { qrRedisScripts } from "./qr.redis-scripts";
+import { pinRedisScripts } from "./qr.redis-scripts";
 
-export interface QrRedisClientOptions {
+export interface PinRedisClientOptions {
   readonly url: string;
   readonly connectTimeoutMs?: number;
   // Tiempo máximo que un comando espera en la cola de escritura del cliente. node-redis lo
@@ -22,7 +22,7 @@ const RECONNECT_MAX_DELAY_MS = 5000;
 //
 // Con disableOfflineQueue, un comando sin conexión falla en el momento en lugar de esperar
 // la reconexión. Mientras tanto el cliente se reconecta solo, con espera creciente acotada.
-export function createQrRedisClient(options: QrRedisClientOptions) {
+export function createPinRedisClient(options: PinRedisClientOptions) {
   const log = options.log ?? createLogger("redis");
 
   const client = createClient({
@@ -33,7 +33,7 @@ export function createQrRedisClient(options: QrRedisClientOptions) {
       connectTimeout: options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS,
       reconnectStrategy: (retries) => Math.min(RECONNECT_STEP_MS * (retries + 1), RECONNECT_MAX_DELAY_MS),
     },
-    scripts: qrRedisScripts,
+    scripts: pinRedisScripts,
   });
 
   // El cliente emite un error por cada intento fallido: se informa sólo el primero hasta que
@@ -54,10 +54,10 @@ export function createQrRedisClient(options: QrRedisClientOptions) {
   return client;
 }
 
-export type QrRedisClient = ReturnType<typeof createQrRedisClient>;
+export type PinRedisClient = ReturnType<typeof createPinRedisClient>;
 
 // Disponibilidad de Redis para el health: conexión lista y respuesta a PING. Sin conexión
 // responde false sin enviar el comando.
-export async function isRedisReady(client: QrRedisClient): Promise<boolean> {
+export async function isRedisReady(client: PinRedisClient): Promise<boolean> {
   return client.isReady && (await client.ping()) === "PONG";
 }

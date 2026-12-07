@@ -293,14 +293,16 @@ paths:
       description: |
         Requiere estado CONDUCTOR_EN_CAMINO y conductor asignado. Consulta a M3 si el conductor
         está habilitado. El primer arribo cambia a ARRIBADO y publica viaje.arribado una sola vez;
-        luego solicita a M8 un QR. Si la generación falla, repetir el PUT mientras siga ARRIBADO
-        recupera el QR sin consultar M3 ni republicar el evento.
+        luego solicita a M8 el PIN de inicio (3 dígitos, válido 5 minutos). Repetir el PUT mientras
+        siga ARRIBADO devuelve el mismo PIN si sigue activo, o uno nuevo si venció o el conductor
+        agotó los 3 intentos; no vuelve a consultar M3 ni republica el evento. El PIN no se guarda
+        en la base de M6: vive sólo en Redis (M8).
       operationId: registrarArribo
       parameters:
         - $ref: '#/components/parameters/ViajeId'
       responses:
         '200':
-          description: Arribo registrado y QR generado o reutilizado mientras siga vigente
+          description: Arribo registrado y PIN generado o reutilizado mientras siga activo
           content:
             application/json:
               schema:
@@ -334,11 +336,13 @@ paths:
   /api/viajes/{id}/iniciar:
     post:
       tags: [Viajes]
-      summary: Iniciar viaje con validación de QR
+      summary: Iniciar viaje con el PIN de 3 dígitos
       description: |
-        Requiere estado ARRIBADO. M6 valida el token con M8; solo ante validación positiva cambia
-        a EN_CURSO y publica viaje.iniciado. Los rechazos conservan ARRIBADO. Ante QR vencido o
-        usado, M6 puede generar y devolver un QR nuevo.
+        Requiere estado ARRIBADO. El conductor envía el PIN que le dicta el pasajero. M6 controla
+        que tenga exactamente 3 números (si no, 400 sin gastar intentos) y lo valida con M8; sólo
+        ante validación positiva cambia a EN_CURSO y publica viaje.iniciado. Los rechazos conservan
+        ARRIBADO. El conductor tiene 3 intentos; al agotarlos, el pasajero debe generar un PIN nuevo
+        con PUT /arribo. M6 nunca devuelve un PIN en estas respuestas.
       operationId: iniciarViaje
       parameters:
         - $ref: '#/components/parameters/ViajeId'
@@ -349,7 +353,7 @@ paths:
             schema:
               $ref: '#/components/schemas/IniciarViajeRequest'
             example:
-              codigoVerificacion: AB3K8F
+              pin: '042'
       responses:
         '200':
           description: Viaje iniciado
@@ -358,19 +362,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/IniciarViajeResponse'
         '400':
-          description: El viaje no está en estado ARRIBADO o la solicitud es inválida
+          description: El viaje no está en estado ARRIBADO, o el PIN no tiene 3 números (PIN_INVALID_FORMAT)
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '401':
-          description: Código de verificación inválido
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+                oneOf:
+                  - $ref: '#/components/schemas/ErrorResponse'
+                  - $ref: '#/components/schemas/M8ErrorResponse'
         '404':
-          description: El viaje o el QR no existe
+          description: El viaje no existe o todavía no tiene PIN (PIN_NOT_FOUND)
           content:
             application/json:
               schema:
@@ -378,13 +378,25 @@ paths:
                   - $ref: '#/components/schemas/ErrorResponse'
                   - $ref: '#/components/schemas/M8ErrorResponse'
         '409':
-          description: QR usado; puede incluir un QR nuevo si el viaje sigue ARRIBADO
+          description: PIN ya usado (PIN_ALREADY_USED)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/M8ErrorResponse'
         '410':
-          description: QR expirado; puede incluir un QR nuevo si el viaje sigue ARRIBADO
+          description: PIN vencido (PIN_EXPIRED); el pasajero debe generar uno nuevo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/M8ErrorResponse'
+        '422':
+          description: PIN incorrecto (PIN_INCORRECT); incluye attemptsLeft
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/M8ErrorResponse'
+        '429':
+          description: Se agotaron los 3 intentos (PIN_TOO_MANY_ATTEMPTS); el PIN quedó anulado
           content:
             application/json:
               schema:
@@ -756,11 +768,11 @@ components:
         codigoVerificacion:
           type: string
           nullable: true
-          description: Token del QR vigente; nulo antes del arribo.
+          description: En desuso desde el cambio a PIN; siempre nulo (el PIN vive sólo en M8).
         qrCode:
           type: string
           nullable: true
-          description: Data URL del QR vigente; nulo antes del arribo.
+          description: En desuso desde el cambio a PIN; siempre nulo.
         qrExpiresAt:
           type: string
           format: date-time
@@ -834,33 +846,34 @@ components:
           $ref: '#/components/schemas/ViajeResponse'
     RegistrarArriboResponse:
       type: object
-      required: [mensaje, viaje, qr]
+      required: [mensaje, viaje, pin]
       properties:
         mensaje:
           type: string
         viaje:
           $ref: '#/components/schemas/ViajeResponse'
-        qr:
-          $ref: '#/components/schemas/QRResponse'
-    QRResponse:
+        pin:
+          $ref: '#/components/schemas/PinResponse'
+    PinResponse:
       type: object
-      required: [token, qrDataUrl, expiresAt]
+      required: [codigo, expiresAt]
       properties:
-        token:
+        codigo:
           type: string
-        qrDataUrl:
-          type: string
-          format: uri
+          pattern: '^[0-9]{3}$'
+          description: PIN de 3 dígitos que el pasajero le dicta al conductor.
+          example: '042'
         expiresAt:
           type: string
           format: date-time
     IniciarViajeRequest:
       type: object
-      required: [codigoVerificacion]
+      required: [pin]
       properties:
-        codigoVerificacion:
+        pin:
           type: string
-          description: Token leído del QR
+          pattern: '^[0-9]{3}$'
+          description: PIN de 3 dígitos que le dictó el pasajero.
     IniciarViajeResponse:
       type: object
       required: [mensaje, viaje]
@@ -1099,9 +1112,14 @@ components:
           properties:
             code:
               type: string
-              enum: [QR_NOT_FOUND, QR_ALREADY_USED, QR_EXPIRED, QR_INVALID]
-        qr:
-          $ref: '#/components/schemas/QRResponse'
+              enum: [PIN_INVALID_FORMAT, PIN_NOT_FOUND, PIN_INCORRECT, PIN_TOO_MANY_ATTEMPTS, PIN_ALREADY_USED, PIN_EXPIRED]
+            message:
+              type: string
+              description: Mensaje para mostrar al conductor.
+            attemptsLeft:
+              type: integer
+              minimum: 0
+              description: Intentos restantes (sólo con PIN_INCORRECT).
     ErrorResponse:
       type: object
       required: [error]

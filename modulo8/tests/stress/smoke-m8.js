@@ -13,7 +13,7 @@ const base = __ENV.TARGET_URL || 'http://host.docker.internal:8000';
 const mode = __ENV.SMOKE_MODE || 'http';
 const json = { 'Content-Type': 'application/json' };
 
-// La segunda operación sobre un QR consumido debe recibir 409.
+// La segunda operación sobre un PIN consumido debe recibir 409.
 http.setResponseCallback(http.expectedStatuses({ min: 200, max: 399 }, 409));
 
 function verify(response, label, expectedStatus, extra = () => true) {
@@ -45,18 +45,18 @@ function qrOperationId(runId, suffix) {
 function runQr(runId) {
   const tripId = `${runId}-qr`;
   const headers = { ...json, 'x-api-key': __ENV.QR_INTERNAL_API_KEY };
-  const generated = verify(http.post(`${base}/qr`, JSON.stringify({ tripId }), { headers }),
-    'RF8.2 genera QR', 201, (r) => Boolean(r.json('token')));
+  const generated = verify(http.post(`${base}/pin`, JSON.stringify({ tripId }), { headers }),
+    'RF8.2 genera PIN', 201, (r) => /^[0-9]{3}$/.test(r.json('pin')));
   if (generated.status !== 201) return;
-  const body = JSON.stringify({ tripId, token: generated.json('token') });
+  const body = JSON.stringify({ tripId, pin: generated.json('pin') });
   const operationHeaders = { ...headers, 'Idempotency-Key': qrOperationId(runId, 'first') };
-  verify(http.post(`${base}/qr/validate`, body, { headers: operationHeaders }),
-    'RF8.2 valida QR', 200, (r) => r.json('valid') === true);
-  verify(http.post(`${base}/qr/validate`, body, { headers: operationHeaders }),
+  verify(http.post(`${base}/pin/validate`, body, { headers: operationHeaders }),
+    'RF8.2 valida PIN', 200, (r) => r.json('valid') === true);
+  verify(http.post(`${base}/pin/validate`, body, { headers: operationHeaders }),
     'RF8.2 repite la misma operacion', 200, (r) => r.json('valid') === true);
-  verify(http.post(`${base}/qr/validate`, body, {
+  verify(http.post(`${base}/pin/validate`, body, {
     headers: { ...headers, 'Idempotency-Key': qrOperationId(runId, 'second') },
-  }), 'RF8.2 bloquea otra operacion sobre el QR', 409);
+  }), 'RF8.2 bloquea otra operacion sobre el PIN', 409);
 }
 
 function runReceipts(runId) {

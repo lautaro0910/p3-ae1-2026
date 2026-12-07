@@ -1,30 +1,44 @@
-# Contrato QR entre M6 y M8
+# Contrato del PIN de inicio entre M6 y M8
 
-M6 solicita el QR al registrar el arribo y lo valida antes de decidir si el
-viaje pasa a `EN_CURSO`. M8 sólo genera, valida y consume el QR; no cambia el
-estado del viaje. La especificación completa de cuerpos y errores es el
-[OpenAPI de QR](../../openapi/qr.openapi.yaml).
+El inicio del viaje se valida con un **PIN de 3 dígitos** (antes era un QR).
+M6 pide el PIN cuando el pasajero confirma el encuentro y lo valida cuando el
+conductor lo ingresa, antes de decidir si el viaje pasa a `EN_CURSO`. M8 sólo
+genera, valida y consume el PIN; no cambia el estado del viaje. La especificación
+completa de cuerpos y errores es el [OpenAPI del PIN](../../openapi/pin.openapi.yaml).
 
-En el Compose común, M6 llamará a `http://m8-app:3000`. El nombre del servicio
-debe confirmarse al armar ese Compose. En el Compose local de M8, la API se
-consulta en `http://localhost:8000`.
+En el Compose común, M6 llama a `http://m8-app:3000`.
 
 | Operación | Pedido de M6 | Respuesta exitosa de M8 |
 | --- | --- | --- |
-| `POST /qr` | `{ "tripId": "..." }` | `201` con `{ token, qrDataUrl, expiresAt }` |
-| `POST /qr/validate` | `{ "tripId": "...", "token": "..." }` | `200` con `{ "valid": true }` |
+| `POST /pin` | `{ "tripId": "..." }` | `201` con `{ pin, expiresAt }` |
+| `POST /pin/validate` | `{ "tripId": "...", "pin": "042" }` | `200` con `{ "valid": true }` |
 
-Ambas rutas requieren `x-api-key`: M8 lee `QR_INTERNAL_API_KEY` y M6 debe usar
-el mismo valor en `M8_QR_API_KEY`, compartido fuera de Git. Para validar, M6
-envía un UUID en `Idempotency-Key` y **conserva la misma clave al reintentar la
-misma operación**. Si M8 consumió el QR pero se perdió la respuesta, ese
-reintento devuelve el resultado anterior. Otra operación sobre el QR ya usado
-recibe `409`.
+## Reglas
 
-M6 debe distinguir `404` (QR inexistente), `409` (usado o conflicto de
-idempotencia), `410` (vencido) y `503` (Redis no disponible). Un `503` no
-autoriza iniciar el viaje. Los `400`, `401` y `415` indican un pedido o una
-configuración que debe corregirse; no se resuelven regenerando QR.
+- El PIN vale **5 minutos** (`PIN_TTL_SECONDS`, 300 por defecto).
+- El conductor tiene **3 intentos** (`PIN_MAX_ATTEMPTS`). Al tercer error el PIN
+  queda anulado y el pasajero tiene que generar uno nuevo.
+- Mientras el PIN siga activo, `POST /pin` devuelve el mismo PIN. Si venció o
+  se agotaron los intentos, devuelve uno nuevo.
+- El PIN se guarda en Redis con una clave por viaje y TTL. Validar, contar el
+  intento y marcarlo como usado es una sola operación atómica (script Lua).
 
-La prueba conjunta con M6 real se hará en la rama común. Debe cubrir QR válido,
-vencido, reutilizado, respuesta perdida, validaciones simultáneas y Redis caído.
+Ambas rutas requieren `x-api-key`: M8 lee `QR_INTERNAL_API_KEY` y M6 usa el
+mismo valor en `M8_QR_API_KEY` (se conservan los nombres de variables para no
+cambiar los `.env` existentes). Para validar, M6 envía un UUID en
+`Idempotency-Key` y conserva la misma clave al reintentar la misma operación.
+
+## Errores que M6 debe distinguir
+
+| Código HTTP | Código | Qué significa |
+| --- | --- | --- |
+| `400` | `VALIDATION_ERROR` | El PIN no tiene 3 dígitos. No descuenta intentos. |
+| `404` | `PIN_NOT_FOUND` | El viaje no tiene PIN (el pasajero no lo generó). |
+| `409` | `PIN_ALREADY_USED` | El PIN ya se usó. |
+| `410` | `PIN_EXPIRED` | Pasaron los 5 minutos. |
+| `422` | `PIN_INCORRECT` | PIN equivocado. `details` trae `attemptsLeft`. |
+| `429` | `PIN_TOO_MANY_ATTEMPTS` | Se agotaron los 3 intentos. |
+| `503` | `PIN_STORE_UNAVAILABLE` | Redis no disponible. No autoriza iniciar el viaje. |
+
+M6 nunca le devuelve el PIN al conductor en una respuesta de error: el PIN sólo
+lo ve el pasajero.

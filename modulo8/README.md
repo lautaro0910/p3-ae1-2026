@@ -1,11 +1,11 @@
-# Módulo 8 — Notificaciones, QR, comprobantes y soporte
+# Módulo 8 — Notificaciones, PIN de inicio, comprobantes y soporte
 
-M8 es el servicio de comunicaciones de la plataforma de movilidad urbana. Tiene **una aplicación Node.js y una imagen Docker**. PostgreSQL guarda los datos duraderos, Redis mantiene los QR temporales y RabbitMQ transporta eventos. M8 no crea viajes ni cambia sus estados: eso le corresponde a M6.
+M8 es el servicio de comunicaciones de la plataforma de movilidad urbana. Tiene **una aplicación Node.js y una imagen Docker**. PostgreSQL guarda los datos duraderos, Redis mantiene los PIN temporales y RabbitMQ transporta eventos. M8 no crea viajes ni cambia sus estados: eso le corresponde a M6.
 
 ## Requerimientos
 
 - **RF8.1 — Notificaciones:** convierte hechos de viaje y documentos en avisos persistidos para el usuario correcto, evita duplicados y solicita la entrega a RF8.7.
-- **RF8.2 — QR:** genera QR temporales para un `tripId`, con vencimiento y consumo atómico de un solo uso en Redis. M6 decide si inicia el viaje.
+- **RF8.2 — PIN de inicio:** genera un PIN de 3 dígitos para un `tripId` (`POST /pin`), válido 5 minutos y con 3 intentos, guardado en Redis con TTL. La validación (`POST /pin/validate`) es atómica y de un solo uso. M6 decide si inicia el viaje.
 - **RF8.3 — Comprobantes:** consulta el pago de M7 por REST, emite un comprobante por viaje, guarda el PDF y sus datos, y publica `ReceiptIssued` mediante Outbox.
 - **RF8.4 — Reenvío:** solicita otra entrega del comprobante existente y crea un enlace temporal; reutiliza el PDF.
 - **RF8.5 — Soporte:** crea tickets asociados a viajes, conserva estados e historial y permite a un operador confirmar penalizaciones de clientes que consulta M2.
@@ -72,7 +72,7 @@ Para detener sin borrar datos: `docker compose --env-file .env down --remove-orp
 
 ## PostgreSQL, Redis y RabbitMQ
 
-La base local se llama `m8` por defecto. Sus esquemas separan `messaging`, `notifications`, `notification_delivery`, `receipts` y `support`. PostgreSQL es la fuente de verdad de avisos, intentos, comprobantes y tickets. Redis guarda QR que vencen; RabbitMQ transporta mensajes.
+La base local se llama `m8` por defecto. Sus esquemas separan `messaging`, `notifications`, `notification_delivery`, `receipts` y `support`. PostgreSQL es la fuente de verdad de avisos, intentos, comprobantes y tickets. Redis guarda los PIN que vencen; RabbitMQ transporta mensajes.
 
 Para inspeccionar tablas sin cambiar la aplicación:
 
@@ -111,7 +111,7 @@ Los scripts k6 viven en `tests/stress/`. `pnpm run load:ramp45` incrementa usuar
 
 ## Frontend e integración común
 
-Para levantar M8 desde el `docker-compose.yml` de la raíz y probar el QR real
+Para levantar M8 desde el `docker-compose.yml` de la raíz y probar el PIN real
 con M6, ver [M8 en el Compose común](INTEGRACION_COMPOSE.md). Esa configuración
 comparte Redis y RabbitMQ, conserva PostgreSQL propio y publica M8 en el puerto
 18000 del host. El Compose aislado de este README se mantiene para las pruebas

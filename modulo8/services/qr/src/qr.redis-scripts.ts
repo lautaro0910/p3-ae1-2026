@@ -1,12 +1,18 @@
 import { defineScript, type CommandParser } from "redis";
 
-import type { ConsumeOutcome, QrGetOrCreateResult } from "./qr.store";
+import type { ConsumeOutcome, ConsumeResult, PinGetOrCreateResult } from "./qr.store";
 
-// Scripts Lua del almacenamiento de QR en Redis. Redis ejecuta cada script de forma atómica:
-// ningún otro comando, de ninguna instancia del servicio, se intercala mientras corre.
-// Se registran en el cliente con `scripts`: node-redis los invoca con EVALSHA y, si Redis
-// no los tiene cargados (NOSCRIPT, por ejemplo tras un reinicio o SCRIPT FLUSH), reintenta
-// con EVAL.
+// Scripts Lua del almacenamiento de PIN en Redis. Redis ejecuta cada script de forma atómica:
+// ningún otro comando, de ninguna instancia del servicio, se intercala mientras corre. Eso
+// garantiza que dos validaciones simultáneas no puedan usar el mismo PIN ni "saltearse" el
+// contador de intentos.
+//
+// node-redis los invoca con EVALSHA y, si Redis no los tiene cargados (NOSCRIPT, por ejemplo
+// tras un reinicio), reintenta con EVAL.
+//
+// Cada viaje tiene una clave de tipo hash con los campos:
+//   id, tripId, pin, createdAt, expiresAt (ms desde epoch), failedAttempts, usedAt (si se usó)
+// La clave tiene TTL: Redis la borra sola al vencer el PIN más un margen.
 //
 // Los scripts toman la hora de Redis (TIME), no la del proceso Node.
 
@@ -15,241 +21,206 @@ local time = redis.call('TIME')
 local nowMs = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 `;
 
-// KEYS[1]: clave del QR. ARGV: id, tripId, createdAt, expiresAt, usedAt ('' si no se usó),
-// margen posterior al vencimiento; fechas y margen en milisegundos.
-// Reemplaza cualquier registro previo de la clave y fija el TTL en el mismo script, así nunca
-// queda una clave sin vencimiento. El TTL cubre lo que falta para el vencimiento más el margen,
-// y es positivo aunque el registro ya esté vencido.
-const SAVE_SCRIPT = `${REDIS_NOW_MS}
-local ttlMs = math.max(tonumber(ARGV[4]) - nowMs, 0) + tonumber(ARGV[6])
-redis.call('DEL', KEYS[1])
-redis.call('HSET', KEYS[1], 'id', ARGV[1], 'tripId', ARGV[2], 'createdAt', ARGV[3], 'expiresAt', ARGV[4])
-if ARGV[5] ~= '' then
-  redis.call('HSET', KEYS[1], 'usedAt', ARGV[5])
-end
-redis.call('PEXPIRE', KEYS[1], math.max(ttlMs, 1))
-return 'OK'
-`;
-
-// KEYS[1]: clave del QR candidato. KEYS[2]: índice del QR operativo del viaje.
-// ARGV: id, tripId, tokenHash, token, createdAt, expiresAt, margen posterior al vencimiento,
-// prefijo de claves QR.
+// KEYS[1]: clave del PIN del viaje.
+// ARGV: id, tripId, pin, createdAt, expiresAt, margen posterior al vencimiento (ms), máximo de
+// intentos.
 //
-// Si el índice apunta a un QR activo (mismo viaje, no usado y no vencido), devuelve ese QR
-// existente sin renovar su TTL. Si no hay QR operativo, guarda el candidato y lo marca como
-// QR operativo del viaje. Todo ocurre en un único script atómico.
+// Si el viaje ya tiene un PIN activo (no usado, no vencido y con intentos disponibles) lo
+// devuelve sin cambiarlo: así, si el pasajero vuelve a abrir la pantalla, ve el mismo PIN. Si no,
+// guarda el PIN nuevo con el contador de intentos en cero y fija el TTL en el mismo script, para
+// que nunca quede una clave sin vencimiento.
 const GET_OR_CREATE_SCRIPT = `${REDIS_NOW_MS}
-local existingHash = redis.call('GET', KEYS[2])
-if existingHash then
-  local existingKey = ARGV[8] .. existingHash
-  local existing = redis.call('HMGET', existingKey, 'id', 'tripId', 'token', 'createdAt', 'expiresAt', 'usedAt')
-  if existing[1] and existing[2] == ARGV[2] and not existing[6] and nowMs < tonumber(existing[5]) then
-    return {'EXISTING', existing[1], existing[2], existingHash, existing[3], existing[4], existing[5]}
-  end
+local existing = redis.call('HMGET', KEYS[1], 'id', 'tripId', 'pin', 'createdAt', 'expiresAt', 'failedAttempts', 'usedAt')
+local maxAttempts = tonumber(ARGV[7])
+if existing[1] and existing[2] == ARGV[2] and not existing[7]
+  and nowMs < tonumber(existing[5])
+  and (tonumber(existing[6]) or 0) < maxAttempts then
+  return {'EXISTING', existing[1], existing[2], existing[3], existing[4], existing[5], tostring(tonumber(existing[6]) or 0)}
 end
-
-local ttlMs = math.max(tonumber(ARGV[6]) - nowMs, 0) + tonumber(ARGV[7])
+local ttlMs = math.max(tonumber(ARGV[5]) - nowMs, 0) + tonumber(ARGV[6])
 redis.call('DEL', KEYS[1])
-redis.call(
-  'HSET',
-  KEYS[1],
+redis.call('HSET', KEYS[1],
   'id', ARGV[1],
   'tripId', ARGV[2],
-  'token', ARGV[4],
-  'createdAt', ARGV[5],
-  'expiresAt', ARGV[6]
-)
+  'pin', ARGV[3],
+  'createdAt', ARGV[4],
+  'expiresAt', ARGV[5],
+  'failedAttempts', '0')
 redis.call('PEXPIRE', KEYS[1], math.max(ttlMs, 1))
-redis.call('SET', KEYS[2], ARGV[3], 'PX', math.max(ttlMs, 1))
-return {'CREATED', ARGV[1], ARGV[2], ARGV[3], ARGV[4], ARGV[5], ARGV[6]}
+return {'CREATED', ARGV[1], ARGV[2], ARGV[3], ARGV[4], ARGV[5], '0'}
 `;
 
-// KEYS[1]: clave del QR. KEYS[2]: índice del QR operativo del viaje.
-// ARGV[1]: tripId informado en la validación. ARGV[2]: tokenHash.
-// Mismo orden de decisión que el store en memoria. Sólo el caso OK modifica la clave, y HSET
-// conserva el TTL existente. Si se consume el QR operativo del viaje, elimina el índice para
-// permitir que POST /qr cree uno nuevo.
-const CONSUME_SCRIPT = `
-local record = redis.call('HMGET', KEYS[1], 'tripId', 'expiresAt', 'usedAt')
-if not record[1] then
-  return 'NOT_FOUND'
+// Cuerpo común de la validación. Devuelve {resultado, intentosRestantes}.
+// KEYS[1]: clave del PIN del viaje. ARGV[1]: tripId. ARGV[2]: PIN ingresado. ARGV[3]: máximo
+// de intentos.
+//
+// Orden de decisión: no existe → ya usado → vencido → intentos agotados → PIN incorrecto
+// (suma un intento) → correcto (marca usado). HINCRBY y HSET conservan el TTL de la clave.
+// La variable ON_SUCCESS permite al script idempotente registrar la operación antes de
+// devolver OK.
+function consumeBody(onSuccess: string): string {
+  return `
+local record = redis.call('HMGET', KEYS[1], 'tripId', 'pin', 'expiresAt', 'failedAttempts', 'usedAt')
+if not record[1] or record[1] ~= ARGV[1] then
+  return {'NOT_FOUND', 0}
 end
-if record[1] ~= ARGV[1] then
-  return 'TRIP_MISMATCH'
-end
-if record[3] then
-  return 'ALREADY_USED'
+if record[5] then
+  return {'ALREADY_USED', 0}
 end
 ${REDIS_NOW_MS}
-if nowMs >= tonumber(record[2]) then
-  return 'EXPIRED'
+if nowMs >= tonumber(record[3]) then
+  return {'EXPIRED', 0}
+end
+local maxAttempts = tonumber(ARGV[3])
+local failed = tonumber(record[4]) or 0
+if failed >= maxAttempts then
+  return {'TOO_MANY_ATTEMPTS', 0}
+end
+if record[2] ~= ARGV[2] then
+  failed = redis.call('HINCRBY', KEYS[1], 'failedAttempts', 1)
+  local left = maxAttempts - failed
+  if left > 0 then
+    return {'WRONG_PIN', left}
+  end
+  return {'TOO_MANY_ATTEMPTS', 0}
 end
 redis.call('HSET', KEYS[1], 'usedAt', string.format('%d', nowMs))
-if redis.call('GET', KEYS[2]) == ARGV[2] then
-  redis.call('DEL', KEYS[2])
-end
-return 'OK'
+${onSuccess}
+return {'OK', maxAttempts - failed}
 `;
+}
 
-// KEYS[3] identifica una solicitud de validacion. La misma clave y el mismo
-// viaje/token recuperan el exito previo; reutilizarla con otros datos falla.
-// Se guarda junto con el consumo en un unico script, incluso si la respuesta
-// de Redis se pierde despues de ejecutar el comando.
+const CONSUME_SCRIPT = consumeBody("");
+
+// KEYS[2] identifica una solicitud de validación (Idempotency-Key). Si M6 reintenta la misma
+// solicitud porque no le llegó la respuesta, recupera el OK anterior en lugar de recibir
+// ALREADY_USED. Reutilizar la clave con otro viaje o PIN falla con IDEMPOTENCY_CONFLICT.
 const CONSUME_IDEMPOTENT_SCRIPT = `
-local previous = redis.call('HMGET', KEYS[3], 'tripId', 'tokenHash')
+local previous = redis.call('HMGET', KEYS[2], 'tripId', 'pin')
 if previous[1] then
   if previous[1] == ARGV[1] and previous[2] == ARGV[2] then
-    return 'OK'
+    return {'OK', 0}
   end
-  return 'IDEMPOTENCY_CONFLICT'
+  return {'IDEMPOTENCY_CONFLICT', 0}
 end
-local record = redis.call('HMGET', KEYS[1], 'tripId', 'expiresAt', 'usedAt')
-if not record[1] then return 'NOT_FOUND' end
-if record[1] ~= ARGV[1] then return 'TRIP_MISMATCH' end
-if record[3] then return 'ALREADY_USED' end
-${REDIS_NOW_MS}
-if nowMs >= tonumber(record[2]) then return 'EXPIRED' end
+${consumeBody(`
 local ttlMs = redis.call('PTTL', KEYS[1])
-if ttlMs <= 0 then return 'NOT_FOUND' end
-redis.call('HSET', KEYS[3], 'tripId', ARGV[1], 'tokenHash', ARGV[2])
-redis.call('PEXPIRE', KEYS[3], ttlMs)
-redis.call('HSET', KEYS[1], 'usedAt', string.format('%d', nowMs))
-if redis.call('GET', KEYS[2]) == ARGV[2] then redis.call('DEL', KEYS[2]) end
-return 'OK'
-`;
+redis.call('HSET', KEYS[2], 'tripId', ARGV[1], 'pin', ARGV[2])
+redis.call('PEXPIRE', KEYS[2], math.max(ttlMs, 1))
+`)}`;
 
-export class QrScriptReplyError extends Error {
-  constructor(script: "qrSave" | "qrGetOrCreate" | "qrConsume" | "qrConsumeIdempotent") {
+export class PinScriptReplyError extends Error {
+  constructor(script: "pinGetOrCreate" | "pinConsume" | "pinConsumeIdempotent") {
     super(`Respuesta inesperada del script ${script}.`);
-    this.name = "QrScriptReplyError";
+    this.name = "PinScriptReplyError";
   }
 }
 
 const CONSUME_OUTCOMES: ReadonlySet<string> = new Set<ConsumeOutcome>([
   "OK",
   "NOT_FOUND",
-  "TRIP_MISMATCH",
+  "WRONG_PIN",
+  "TOO_MANY_ATTEMPTS",
   "ALREADY_USED",
   "EXPIRED",
   "IDEMPOTENCY_CONFLICT",
 ]);
 
-export interface SaveScriptArgs {
+export interface GetOrCreateScriptArgs {
   readonly key: string;
   readonly id: string;
   readonly tripId: string;
+  readonly pin: string;
   readonly createdAtMs: number;
   readonly expiresAtMs: number;
-  readonly usedAtMs: number | null;
   readonly graceMs: number;
+  readonly maxAttempts: number;
 }
 
-export interface GetOrCreateScriptArgs {
-  readonly qrKey: string;
-  readonly tripKey: string;
-  readonly keyPrefix: string;
-  readonly id: string;
+export interface ConsumeScriptArgs {
+  readonly key: string;
   readonly tripId: string;
-  readonly tokenHash: string;
-  readonly token: string;
-  readonly createdAtMs: number;
-  readonly expiresAtMs: number;
-  readonly graceMs: number;
+  readonly pin: string;
+  readonly maxAttempts: number;
 }
 
-function parseGetOrCreateReply(reply: unknown): QrGetOrCreateResult {
+function parseGetOrCreateReply(reply: unknown): PinGetOrCreateResult {
   if (!Array.isArray(reply) || reply.length !== 7) {
-    throw new QrScriptReplyError("qrGetOrCreate");
+    throw new PinScriptReplyError("pinGetOrCreate");
   }
-
-  const [outcome, id, tripId, tokenHash, token, createdAtMs, expiresAtMs] = reply.map(String);
+  const [outcome, id, tripId, pin, createdAtMs, expiresAtMs, failedAttempts] = reply.map(String);
   if (outcome !== "CREATED" && outcome !== "EXISTING") {
-    throw new QrScriptReplyError("qrGetOrCreate");
+    throw new PinScriptReplyError("pinGetOrCreate");
   }
-
   return {
     created: outcome === "CREATED",
     record: {
       id,
       tripId,
-      tokenHash,
-      token,
+      pin,
       createdAt: new Date(Number(createdAtMs)),
       expiresAt: new Date(Number(expiresAtMs)),
-      usedAt: null,
+      failedAttempts: Number(failedAttempts),
     },
   };
 }
 
-export const qrRedisScripts = {
-  qrSave: defineScript({
-    SCRIPT: SAVE_SCRIPT,
+function parseConsumeReply(script: "pinConsume" | "pinConsumeIdempotent") {
+  return (reply: unknown): ConsumeResult => {
+    if (!Array.isArray(reply) || reply.length !== 2) {
+      throw new PinScriptReplyError(script);
+    }
+    const outcome = String(reply[0]);
+    const attemptsLeft = Number(reply[1]);
+    if (!CONSUME_OUTCOMES.has(outcome) || !Number.isInteger(attemptsLeft)) {
+      throw new PinScriptReplyError(script);
+    }
+    return { outcome: outcome as ConsumeOutcome, attemptsLeft };
+  };
+}
+
+export const pinRedisScripts = {
+  pinGetOrCreate: defineScript({
+    SCRIPT: GET_OR_CREATE_SCRIPT,
     NUMBER_OF_KEYS: 1,
-    parseCommand(parser: CommandParser, args: SaveScriptArgs) {
+    parseCommand(parser: CommandParser, args: GetOrCreateScriptArgs) {
       parser.pushKey(args.key);
       parser.push(
         args.id,
         args.tripId,
-        String(args.createdAtMs),
-        String(args.expiresAtMs),
-        args.usedAtMs === null ? "" : String(args.usedAtMs),
-        String(args.graceMs),
-      );
-    },
-    transformReply: (reply: unknown): void => {
-      if (String(reply) !== "OK") {
-        throw new QrScriptReplyError("qrSave");
-      }
-    },
-  }),
-  qrGetOrCreate: defineScript({
-    SCRIPT: GET_OR_CREATE_SCRIPT,
-    NUMBER_OF_KEYS: 2,
-    parseCommand(parser: CommandParser, args: GetOrCreateScriptArgs) {
-      parser.pushKey(args.qrKey);
-      parser.pushKey(args.tripKey);
-      parser.push(
-        args.id,
-        args.tripId,
-        args.tokenHash,
-        args.token,
+        args.pin,
         String(args.createdAtMs),
         String(args.expiresAtMs),
         String(args.graceMs),
-        args.keyPrefix,
+        String(args.maxAttempts),
       );
     },
     transformReply: parseGetOrCreateReply,
   }),
-  qrConsume: defineScript({
+  pinConsume: defineScript({
     SCRIPT: CONSUME_SCRIPT,
-    NUMBER_OF_KEYS: 2,
-    parseCommand(parser: CommandParser, key: string, tripKey: string, tripId: string, tokenHash: string) {
-      parser.pushKey(key);
-      parser.pushKey(tripKey);
-      parser.push(tripId, tokenHash);
+    NUMBER_OF_KEYS: 1,
+    parseCommand(parser: CommandParser, args: ConsumeScriptArgs) {
+      parser.pushKey(args.key);
+      parser.push(args.tripId, args.pin, String(args.maxAttempts));
     },
-    transformReply: (reply: unknown): ConsumeOutcome => {
-      const outcome = String(reply);
-      if (!CONSUME_OUTCOMES.has(outcome)) {
-        throw new QrScriptReplyError("qrConsume");
-      }
-      return outcome as ConsumeOutcome;
-    },
+    transformReply: parseConsumeReply("pinConsume"),
   }),
-  qrConsumeIdempotent: defineScript({
+  pinConsumeIdempotent: defineScript({
     SCRIPT: CONSUME_IDEMPOTENT_SCRIPT,
-    NUMBER_OF_KEYS: 3,
-    parseCommand(parser: CommandParser, key: string, tripKey: string, operationKey: string, tripId: string, tokenHash: string) {
-      parser.pushKey(key);
-      parser.pushKey(tripKey);
+    NUMBER_OF_KEYS: 2,
+    parseCommand(parser: CommandParser, args: ConsumeScriptArgs, operationKey: string) {
+      parser.pushKey(args.key);
       parser.pushKey(operationKey);
-      parser.push(tripId, tokenHash);
+      parser.push(args.tripId, args.pin, String(args.maxAttempts));
     },
-    transformReply: (reply: unknown): ConsumeOutcome => {
-      const outcome = String(reply);
-      if (!CONSUME_OUTCOMES.has(outcome)) throw new QrScriptReplyError("qrConsumeIdempotent");
-      return outcome as ConsumeOutcome;
-    },
+    transformReply: parseConsumeReply("pinConsumeIdempotent"),
   }),
+};
+
+// Texto de los scripts, exportado para probarlos directamente contra Redis.
+export const pinLuaScripts = {
+  getOrCreate: GET_OR_CREATE_SCRIPT,
+  consume: CONSUME_SCRIPT,
+  consumeIdempotent: CONSUME_IDEMPOTENT_SCRIPT,
 };

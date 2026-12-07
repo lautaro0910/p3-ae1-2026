@@ -4,21 +4,9 @@ import { mockRequest, mockResponse } from '../datos-prueba/mocks.js';
 import * as viajeRepo from '../../../src/rf-6.1-6.2-6.3/repositories/viaje.repository.js';
 import pool from '../../../src/rf-6.1-6.2-6.3/db/pool.js';
 
-vi.mock('../../../src/rf-6.1-6.2-6.3/services/qr.service.js', () => {
-  const codigos = new Map<string, string>();
-  return {
-    generarQR: vi.fn(async (tripId: string) => {
-      const token = `TEST-${tripId}`;
-      codigos.set(tripId, token);
-      return { token, qrDataUrl: 'data:image/png;base64,test', expiresAt: new Date(Date.now() + 300_000).toISOString() };
-    }),
-    validarQR: vi.fn(async (tripId: string, codigo: string) => {
-      return codigos.get(tripId) === codigo
-        ? { valid: true }
-        : { valid: false };
-    }),
-  };
-});
+// Simula M8 (PIN de 3 dígitos en Redis con TTL y 3 intentos).
+vi.mock('../../../src/rf-6.1-6.2-6.3/services/pin.service.js', async () =>
+  (await import('../datos-prueba/m8-pin.mock.js')).crearMockPinM8());
 
 describe('RF-6.1: Solicitar Viaje - Estados del viaje', () => {
 
@@ -43,7 +31,7 @@ describe('RF-6.1: Solicitar Viaje - Estados del viaje', () => {
     expect(res.data.destino).toBe('Calle 2');
   });
 
-  it('debe dejar la generación del QR para el arribo', async () => {
+  it('debe dejar la generación del PIN para el arribo', async () => {
     const req1 = mockRequest({
       clienteId: 'cliente-1',
       origen: 'Calle 1',
@@ -62,8 +50,8 @@ describe('RF-6.1: Solicitar Viaje - Estados del viaje', () => {
 
     expect(res1.data.codigoVerificacion).toBeNull();
     expect(res2.data.codigoVerificacion).toBeNull();
-    const qrService = await import('../../../src/rf-6.1-6.2-6.3/services/qr.service.js');
-    expect(qrService.generarQR).not.toHaveBeenCalled();
+    const pinService = await import('../../../src/rf-6.1-6.2-6.3/services/pin.service.js');
+    expect(pinService.generarPin).not.toHaveBeenCalled();
   });
 
   it('debe generar un ID unico para cada viaje', async () => {

@@ -1,10 +1,12 @@
 import type { ErrorDetail } from "./http/api-error";
-import type { QrGenerationRequest, QrValidationRequest, ValidationResult } from "./qr.types";
+import { PIN_PATTERN } from "./qr-generator";
+import type { PinGenerationRequest, PinValidationRequest, ValidationResult } from "./qr.types";
 
 const NOT_AN_OBJECT_REASON = "El cuerpo debe ser un objeto JSON.";
 const REQUIRED_FIELD_REASON = "Es un campo requerido.";
 const STRING_MIN_LENGTH_REASON = "Debe ser un string con longitud mínima de 1.";
 const UNKNOWN_PROPERTY_REASON = "Propiedad no permitida.";
+const PIN_FORMAT_REASON = "Debe tener exactamente 3 dígitos numéricos.";
 
 function isPlainObject(input: unknown): input is Record<string, unknown> {
   return typeof input === "object" && input !== null && !Array.isArray(input);
@@ -38,7 +40,7 @@ function validateNoUnknownProperties(
   }
 }
 
-export function validateQrGenerationRequest(input: unknown): ValidationResult<QrGenerationRequest> {
+export function validatePinGenerationRequest(input: unknown): ValidationResult<PinGenerationRequest> {
   if (!isPlainObject(input)) {
     return { ok: false, errors: [{ field: "body", reason: NOT_AN_OBJECT_REASON }] };
   }
@@ -56,16 +58,20 @@ export function validateQrGenerationRequest(input: unknown): ValidationResult<Qr
   return { ok: true, value: { tripId: input.tripId as string } };
 }
 
-export function validateQrValidationRequest(input: unknown): ValidationResult<QrValidationRequest> {
+export function validatePinValidationRequest(input: unknown): ValidationResult<PinValidationRequest> {
   if (!isPlainObject(input)) {
     return { ok: false, errors: [{ field: "body", reason: NOT_AN_OBJECT_REASON }] };
   }
 
   const errors: ErrorDetail[] = [];
-  const allowedFields = ["tripId", "token"] as const;
+  const allowedFields = ["tripId", "pin"] as const;
 
   validateRequiredString(input, "tripId", errors);
-  validateRequiredString(input, "token", errors);
+  validateRequiredString(input, "pin", errors);
+  // Un PIN con formato inválido (letras, 2 o 4 dígitos) se rechaza acá y no consume intentos.
+  if (typeof input.pin === "string" && input.pin.length > 0 && !PIN_PATTERN.test(input.pin)) {
+    errors.push({ field: "pin", reason: PIN_FORMAT_REASON });
+  }
   validateNoUnknownProperties(input, allowedFields, errors);
 
   if (errors.length > 0) {
@@ -74,6 +80,6 @@ export function validateQrValidationRequest(input: unknown): ValidationResult<Qr
 
   return {
     ok: true,
-    value: { tripId: input.tripId as string, token: input.token as string },
+    value: { tripId: input.tripId as string, pin: input.pin as string },
   };
 }

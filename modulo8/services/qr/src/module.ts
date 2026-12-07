@@ -3,12 +3,12 @@ import express, { Router } from 'express';
 import { errorHandler } from './http/error-handler';
 import { requestContext } from './http/request-context';
 import { createLogger } from './observability/logger';
-import { generateQrDataUrl, generateQrToken } from './qr-generator';
-import { loadQrConfig } from './qr.config';
-import { createRedisQrStore } from './qr.redis-store';
-import { createQrRouter } from './qr.controller';
-import { createQrService } from './qr.service';
-import { createQrRedisClient, isRedisReady } from './redis-client';
+import { generatePin } from './qr-generator';
+import { loadPinConfig } from './qr.config';
+import { createRedisPinStore } from './qr.redis-store';
+import { createPinRouter } from './qr.controller';
+import { createPinService } from './qr.service';
+import { createPinRedisClient, isRedisReady } from './redis-client';
 
 export interface QrModule {
   name: 'qr';
@@ -19,26 +19,29 @@ export interface QrModule {
 }
 
 export function createQrModule(): QrModule {
-  const config = loadQrConfig();
+  const config = loadPinConfig();
   if (config.redisUrl === undefined) {
-    throw new Error('REDIS_URL es obligatoria para montar el módulo QR.');
+    throw new Error('REDIS_URL es obligatoria para montar el módulo de PIN.');
   }
   const internalApiKey = process.env.QR_INTERNAL_API_KEY;
   if (internalApiKey === undefined || internalApiKey.trim().length < 16 || internalApiKey.startsWith('replace-with-')) {
     throw new Error('QR_INTERNAL_API_KEY debe configurarse con al menos 16 caracteres para montar el módulo QR.');
   }
 
-  const redis = createQrRedisClient({ url: config.redisUrl });
-  const service = createQrService({
-    store: createRedisQrStore({ client: redis, expiredGraceSeconds: config.expiredGraceSeconds }),
+  const redis = createPinRedisClient({ url: config.redisUrl });
+  const service = createPinService({
+    store: createRedisPinStore({
+      client: redis,
+      expiredGraceSeconds: config.expiredGraceSeconds,
+      maxAttempts: config.maxAttempts,
+    }),
     config,
-    generateQrToken,
-    generateQrDataUrl,
+    generatePin,
     now: () => new Date(),
-    log: createLogger('qr'),
+    log: createLogger('pin'),
   });
   const router = Router();
-  router.use(requestContext, express.json(), createQrRouter(service, internalApiKey), errorHandler);
+  router.use(requestContext, express.json(), createPinRouter(service, internalApiKey), errorHandler);
 
   return {
     name: 'qr',

@@ -97,11 +97,11 @@ Los perfiles comprueban `/health` y ejecutan el flujo de crear y consultar un vi
 Cada iteración crea un viaje y lo deja persistido en PostgreSQL; el perfil de estrés puede crear muchos registros. Usa un entorno de pruebas y limpia esos datos cuando ya no los necesites.
 
 `npm run test:e2e` requiere el stack en ejecución. También se puede seleccionar una familia con `test:e2e:rf-6.1-6.2-6.3`, `test:e2e:rf-6.4-6.7` o `test:e2e:rf-6.5-6.6`.
-Para el harness Docker que prueba generación y validación de QR en M8, exporta `M8_URL=http://m8-app:3000`, `M8_TEST_URL=http://localhost:3103` y `M8_QR_API_KEY` con el mismo secreto de `QR_INTERNAL_API_KEY`.
+Para el harness Docker que prueba generación y validación del PIN en M8, exporta `M8_URL=http://m8-app:3000`, `M8_TEST_URL=http://localhost:3103` y `M8_QR_API_KEY` con el mismo secreto de `QR_INTERNAL_API_KEY`.
 
 ## Interfaz web
 
-El frontend de RF-6.1/6.2/6.3 se sirve desde la misma API M6, en `http://localhost:3000`, por lo que no necesita un contenedor ni configuración CORS aparte. Levanta M6 y M8 con los comandos anteriores y abre esa URL. La pantalla permite solicitar y consultar viajes, asignar un conductor manualmente para la demo, registrar el arribo, recuperar el QR vigente y solicitar el inicio validando el token con M8.
+El frontend de RF-6.1/6.2/6.3 se sirve desde la misma API M6, en `http://localhost:3000`, por lo que no necesita un contenedor ni configuración CORS aparte. Levanta M6 y M8 con los comandos anteriores y abre esa URL. La pantalla permite solicitar y consultar viajes, asignar un conductor manualmente para la demo, registrar el arribo, recuperar el PIN vigente y solicitar el inicio validando el PIN de 3 dígitos con M8.
 
 ## Servicios
 
@@ -184,7 +184,9 @@ El módulo que conoce la sesión debe pasar `viajeId` directamente, o bien `clie
 
 Las APIs RF-6.5/6.6 no autentican ni identifican por sí solas a la persona que abre la pantalla. Las rutas fijan el flujo, pero no sustituyen autenticación; el módulo que conoce la sesión debe pasar el `clienteId` o `conductorId` correspondiente.
 
-## Integración del QR con M8
+## Integración del PIN de inicio con M8
+
+Al registrar el arribo, M6 pide a M8 un PIN de 3 dígitos (`POST /pin`) y se lo devuelve al pasajero. Al iniciar, el conductor envía `{ "pin": "042" }`; M6 controla el formato y le pide a M8 que lo valide (`POST /pin/validate`). M8 guarda el PIN en Redis con TTL de 5 minutos y cuenta los intentos (máximo 3). M6 no guarda el PIN en su base.
 
 M6 llama al M8 real en `http://m8-app:3000` por la red compartida `m6_viajes_default`. `QR_INTERNAL_API_KEY` se configura en `modulo6/.env` y M6 la recibe como `M8_QR_API_KEY`. El archivo `docker-compose.m8-hostports.yml`, ubicado en M6, se agrega al Compose de M8 para publicar su API en `localhost:3103` y despublicar su PostgreSQL, Redis y RabbitMQ del host; M6 mantiene sus puertos locales sin cambios.
 

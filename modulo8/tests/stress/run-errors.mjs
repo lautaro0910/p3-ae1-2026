@@ -43,15 +43,15 @@ await expect('RF8.3 comprobante inexistente', request(`${base}/api/v1/receipts/n
 
 const tripId = `error-${randomUUID()}`;
 const qrHeaders = { ...jsonHeaders, 'x-api-key': qrKey };
-const generated = await expect('RF8.2 QR creado para prueba', request(`${base}/qr`, {
+const generated = await expect('RF8.2 PIN creado para prueba', request(`${base}/pin`, {
   method: 'POST', headers: qrHeaders, body: JSON.stringify({ tripId }),
 }), 201);
-const qr = await generated.json();
-const validation = JSON.stringify({ tripId, token: qr.token });
-await expect('RF8.2 primer uso del QR', request(`${base}/qr/validate`, {
+const generatedPin = await generated.json();
+const validation = JSON.stringify({ tripId, pin: generatedPin.pin });
+await expect('RF8.2 primer uso del PIN', request(`${base}/pin/validate`, {
   method: 'POST', headers: { ...qrHeaders, 'Idempotency-Key': randomUUID() }, body: validation,
 }), 200);
-await expect('RF8.2 segundo uso distinto', request(`${base}/qr/validate`, {
+await expect('RF8.2 segundo uso distinto', request(`${base}/pin/validate`, {
   method: 'POST', headers: { ...qrHeaders, 'Idempotency-Key': randomUUID() }, body: validation,
 }), 409);
 

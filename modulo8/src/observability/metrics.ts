@@ -37,8 +37,8 @@ const IGNORED_PREFIXES = ['/health', '/metrics', '/openapi.yaml', '/docs'];
 // para que Prometheus calcule increase(...[5m]). Publicamos cero desde el
 // arranque para que tambien se vea la primera operacion de cada tipo.
 const BUSINESS_OPERATION_OUTCOMES = [
-  { rf: 'RF8.2', operation: 'Generación de código QR', results: ['Emitido', 'Rechazada', 'Error'] },
-  { rf: 'RF8.2', operation: 'Validación de código QR', results: ['Válido', 'Conflicto', 'Rechazada', 'Error'] },
+  { rf: 'RF8.2', operation: 'Generación de PIN', results: ['Emitido', 'Rechazada', 'Error'] },
+  { rf: 'RF8.2', operation: 'Validación de PIN', results: ['Válido', 'Incorrecto', 'Intentos agotados', 'Conflicto', 'Rechazada', 'Error'] },
   { rf: 'RF8.3', operation: 'Emisión de comprobante', results: ['Creado', 'Idempotente', 'Rechazada', 'Error'] },
   { rf: 'RF8.3', operation: 'Descarga de comprobante PDF', results: ['Exitosa', 'Rechazada', 'Error'] },
   { rf: 'RF8.4', operation: 'Reenvío de comprobante', results: ['Solicitado', 'Rechazada', 'Error'] },
@@ -57,7 +57,9 @@ const EXPECTED_HTTP_ERROR_SERIES = [
   { method: 'POST', route: '/api/v1/receipts', status_code: '503', rf: 'RF8.3' },
   { method: 'GET', route: '/api/v1/receipts/:tripId', status_code: '401', rf: 'RF8.3' },
   { method: 'GET', route: '/api/v1/receipts/:tripId', status_code: '404', rf: 'RF8.3' },
-  { method: 'POST', route: '/qr/validate', status_code: '409', rf: 'RF8.2' },
+  { method: 'POST', route: '/pin/validate', status_code: '409', rf: 'RF8.2' },
+  { method: 'POST', route: '/pin/validate', status_code: '422', rf: 'RF8.2' },
+  { method: 'POST', route: '/pin/validate', status_code: '429', rf: 'RF8.2' },
 ] as const;
 
 /**
@@ -75,12 +77,12 @@ export function classifyM8Route(method: string, rawPathname: string): RouteClass
     return { route: '/notifications/me', rf: 'RF8.1', ignored: false };
   }
 
-  // RF8.2 — QR de verificación
-  if (pathname === '/qr') {
-    return { route: '/qr', rf: 'RF8.2', ignored: false };
+  // RF8.2 — PIN de inicio de viaje
+  if (pathname === '/pin') {
+    return { route: '/pin', rf: 'RF8.2', ignored: false };
   }
-  if (pathname === '/qr/validate') {
-    return { route: '/qr/validate', rf: 'RF8.2', ignored: false };
+  if (pathname === '/pin/validate') {
+    return { route: '/pin/validate', rf: 'RF8.2', ignored: false };
   }
 
   // RF8.4 — Reenvío de comprobante
@@ -286,17 +288,22 @@ export function createM8MetricsTracker(serviceName: string = 'm8-app'): M8Metric
     const isSuccess = statusCode >= 200 && statusCode < 300;
     const fallbackResult = isSuccess ? 'Exitosa' : statusCode >= 500 ? 'Error' : 'Rechazada';
 
-    if (rf === 'RF8.2' && method === 'POST' && route === '/qr') {
+    if (rf === 'RF8.2' && method === 'POST' && route === '/pin') {
       businessOperationsTotal.inc({
         rf,
-        operation: 'Generación de código QR',
+        operation: 'Generación de PIN',
         result: isSuccess ? 'Emitido' : fallbackResult,
       });
-    } else if (rf === 'RF8.2' && method === 'POST' && route === '/qr/validate') {
+    } else if (rf === 'RF8.2' && method === 'POST' && route === '/pin/validate') {
       businessOperationsTotal.inc({
         rf,
-        operation: 'Validación de código QR',
-        result: statusCode === 200 ? 'Válido' : statusCode === 409 ? 'Conflicto' : fallbackResult,
+        operation: 'Validación de PIN',
+        result:
+          statusCode === 200 ? 'Válido'
+          : statusCode === 422 ? 'Incorrecto'
+          : statusCode === 429 ? 'Intentos agotados'
+          : statusCode === 409 ? 'Conflicto'
+          : fallbackResult,
       });
     } else if (rf === 'RF8.3' && method === 'POST' && route === '/api/v1/receipts') {
       businessOperationsTotal.inc({

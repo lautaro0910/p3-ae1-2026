@@ -30,10 +30,10 @@ del viaje y obtiene un enlace nuevo para el mismo comprobante.
    de prueba. M3 habilita al conductor y activa su vehículo. M2 guarda el
    perfil del cliente.
 2. **Iniciar el viaje.** M6 crea y asigna el viaje. Al registrar el arribo,
-   solicita el QR a M8 con `POST /qr`. M8 guarda su estado temporal en Redis.
-   M6 llama a `POST /qr/validate` al iniciar y el viaje pasa a `EN_CURSO`.
-   Un segundo consumo del mismo QR con otra clave de idempotencia devuelve
-   `409` en M8.
+   solicita el PIN de 3 dígitos a M8 con `POST /pin`. M8 lo guarda en Redis
+   con TTL de 5 minutos. M6 llama a `POST /pin/validate` al iniciar y el viaje
+   pasa a `EN_CURSO`. Un segundo consumo del mismo PIN con otra clave de
+   idempotencia devuelve `409` en M8.
 3. **Autorizar, finalizar y emitir.** La prueba registra el pago en M7 y
    comprueba que M6 devuelve `402` mientras esté pendiente. Luego autoriza
    la tarjeta en M7 en modo TEST. M6 verifica la autorización y publica

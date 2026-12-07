@@ -1,30 +1,31 @@
 import type { ErrorDetail } from "./http/api-error";
 
-export interface QrRecord {
+// PIN de inicio de viaje guardado en Redis. Hay como máximo un PIN por viaje.
+export interface PinRecord {
   readonly id: string;
   readonly tripId: string;
-  readonly tokenHash: string;
+  readonly pin: string;
   readonly createdAt: Date;
   readonly expiresAt: Date;
-  usedAt: Date | null;
+  // Intentos fallidos acumulados. Al llegar al máximo el PIN queda anulado.
+  readonly failedAttempts: number;
 }
 
-export interface QrGenerationRequest {
+export interface PinGenerationRequest {
   readonly tripId: string;
 }
 
-export interface QrGenerationResponse {
-  readonly token: string;
-  readonly qrDataUrl: string;
+export interface PinGenerationResponse {
+  readonly pin: string;
   readonly expiresAt: string;
 }
 
-export interface QrValidationRequest {
+export interface PinValidationRequest {
   readonly tripId: string;
-  readonly token: string;
+  readonly pin: string;
 }
 
-export interface QrValidationResponse {
+export interface PinValidationResponse {
   readonly valid: true;
 }
 

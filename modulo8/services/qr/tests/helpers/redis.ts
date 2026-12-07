@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { createQrRedisClient, type QrRedisClient } from "../../src/redis-client";
+import { createPinRedisClient, type PinRedisClient } from "../../src/redis-client";
 
 export const TEST_REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
 
@@ -9,13 +9,13 @@ const CONNECT_DEADLINE_MS = 3000;
 // Prefijo propio de una corrida de pruebas. Redis es compartido con otros servicios: las
 // pruebas sólo crean y borran claves bajo este prefijo.
 export function uniqueTestKeyPrefix(): string {
-  return `m8:qr:test:${randomUUID()}:`;
+  return `m8:pin:test:${randomUUID()}:`;
 }
 
 // Conecta un cliente real. Si Redis no responde, falla con instrucciones en vez de saltear
 // las pruebas: el cliente reintenta indefinidamente, por eso la espera tiene un límite.
-export async function connectTestRedisClient(): Promise<QrRedisClient> {
-  const client = createQrRedisClient({ url: TEST_REDIS_URL, log: () => {} });
+export async function connectTestRedisClient(): Promise<PinRedisClient> {
+  const client = createPinRedisClient({ url: TEST_REDIS_URL, log: () => {} });
 
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
@@ -44,7 +44,7 @@ export async function connectTestRedisClient(): Promise<QrRedisClient> {
 }
 
 // Borra sólo las claves del prefijo indicado, recorriéndolas con SCAN.
-export async function deleteKeysWithPrefix(client: QrRedisClient, keyPrefix: string): Promise<void> {
+export async function deleteKeysWithPrefix(client: PinRedisClient, keyPrefix: string): Promise<void> {
   for await (const batch of client.scanIterator({ MATCH: `${keyPrefix}*`, COUNT: 100 })) {
     const keys = ([] as string[]).concat(batch);
     if (keys.length > 0) {
@@ -55,7 +55,7 @@ export async function deleteKeysWithPrefix(client: QrRedisClient, keyPrefix: str
 
 // Hora actual de Redis en milisegundos, para que las pruebas de vencimiento no dependan del
 // desfase entre el reloj del proceso y el de Redis.
-export async function redisNowMs(client: QrRedisClient): Promise<number> {
+export async function redisNowMs(client: PinRedisClient): Promise<number> {
   const [seconds, microseconds] = await client.time();
   return Number(seconds) * 1000 + Math.floor(Number(microseconds) / 1000);
 }

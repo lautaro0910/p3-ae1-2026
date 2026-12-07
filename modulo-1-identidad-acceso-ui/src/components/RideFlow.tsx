@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowLeft, Banknote, Bike, CarFront, CircleCheck, CreditCard, Landmark, LockKeyhole, MapPin, Navigation, QrCode, Route } from 'lucide-react'
+import { ArrowLeft, Banknote, Bike, CarFront, CircleCheck, CreditCard, KeyRound, Landmark, LockKeyhole, MapPin, Navigation, Route } from 'lucide-react'
 import RideMap from './RideMap'
 import TripCancellation from './TripCancellation'
 import TripPlanner from './TripPlanner'
 import type { Draft, PickMode } from './TripPlanner'
 import { destination, downloadReceipt, ensurePassenger, FlowError, origin, pollTrip, request } from '../rideFlowApi'
-import type { Account, Payment, QR, Receipt, RideRequest, Trip, TripRecord } from '../rideFlowApi'
+import type { Account, Payment, Receipt, StartPin, RideRequest, Trip, TripRecord } from '../rideFlowApi'
 import { distanceKm, fetchRoute, reversePlace } from '../places'
 import { cardEnabled, cardProblem, emptyCard, formatCardNumber, formatExpiry, tokenizeCard } from '../mercadoPago'
 import type { CardInput } from '../mercadoPago'
@@ -17,7 +17,7 @@ interface Journey {
   key: string
   ride?: RideRequest
   trip?: Trip
-  qr?: QR
+  pin?: StartPin
   payment?: Payment
   receipt?: Receipt
   /** Origen, destino y vehículo que eligió el pasajero para este viaje. */
@@ -58,10 +58,10 @@ function readJourney(key: string): Journey {
     if (saved) {
       // Conserva solo solicitudes o viajes realmente activos; si el anterior se cerró o terminó,
       // "Pedir un viaje" vuelve a empezar limpio en el paso 1 (Solicitud).
-      const { key: id, ride, trip, qr, payment, receipt, route } = JSON.parse(saved) as Journey
+      const { key: id, ride, trip, pin, payment, receipt, route } = JSON.parse(saved) as Journey
       if (trip && terminalTrip(trip.estado)) return newJourney()
       if (!trip && ride && closed(ride.status)) return newJourney()
-      return { key: id || crypto.randomUUID(), ride, trip, qr, payment, receipt, route }
+      return { key: id || crypto.randomUUID(), ride, trip, pin, payment, receipt, route }
     }
   } catch {
     return newJourney()
@@ -130,7 +130,7 @@ export default function RideFlow({ passenger, onBack }: { passenger: Account; on
   const [routeLoading, setRouteLoading] = useState(true)
   const [locating, setLocating] = useState(false)
   const [livePosition, setLivePosition] = useState<{ latitude: number; longitude: number }>()
-  const { ride, trip, qr, payment, receipt } = journey
+  const { ride, trip, pin, payment, receipt } = journey
   const rideId = ride?.id
   const tripId = trip?.id
   const hasPayment = Boolean(payment)
@@ -189,6 +189,14 @@ export default function RideFlow({ passenger, onBack }: { passenger: Account; on
     const interval = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(interval)
   }, [rideId])
+
+  // Cuenta regresiva del PIN: actualiza la hora cada segundo mientras haya un PIN visible.
+  const pinExpiresAt = journey.pin?.expiresAt
+  useEffect(() => {
+    if (!pinExpiresAt) return
+    const interval = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(interval)
+  }, [pinExpiresAt])
 
   useEffect(() => {
     if (!canRestore || busy) return
@@ -268,7 +276,7 @@ export default function RideFlow({ passenger, onBack }: { passenger: Account; on
         if (signal.aborted) return false
         setVerifiedTripId(current.id)
         setJourney((previous) => previous.trip?.id === tripId
-          ? { ...previous, trip: current, qr: current.estado === 'ARRIBADO' ? previous.qr : undefined }
+          ? { ...previous, trip: current, pin: current.estado === 'ARRIBADO' ? previous.pin : undefined }
           : previous)
         if (current.estado === 'CANCELADO') {
           if (current.canceladoPor !== 'conductor' || !current.rideRequestId) return false
@@ -278,7 +286,7 @@ export default function RideFlow({ passenger, onBack }: { passenger: Account; on
           if (reopened.status === 'ASSIGNED' && reopened.assignedDriverId === current.conductorId) return true
           setSearchPaused(false)
           setJourney((previous) => previous.trip?.id === tripId
-            ? { ...previous, ride: reopened, trip: undefined, qr: undefined, payment: undefined, receipt: undefined }
+            ? { ...previous, ride: reopened, trip: undefined, pin: undefined, payment: undefined, receipt: undefined }
             : previous)
           return false
         }
@@ -311,9 +319,9 @@ export default function RideFlow({ passenger, onBack }: { passenger: Account; on
 
   const update = (values: Partial<Journey>) => setJourney((current) => ({ ...current, ...values }))
 
-  function recordTransition(estado: string, qr?: QR, payment?: Payment) {
+  function recordTransition(estado: string, pin?: StartPin, payment?: Payment) {
     setJourney((previous) => ({
-      ...previous, trip: previous.trip && { ...previous.trip, estado }, qr,
+      ...previous, trip: previous.trip && { ...previous.trip, estado }, pin,
       ...(payment && { payment }),
     }))
   }
@@ -327,7 +335,7 @@ export default function RideFlow({ passenger, onBack }: { passenger: Account; on
       if (tripId && advancedStates) {
         const current = await request<Trip>('M6', `/api/viajes/${tripId}`, { token }).catch(() => null)
         if (current && [...advancedStates, 'COMPLETADO', 'CANCELADO'].includes(current.estado)) {
-          update({ trip: current, qr: undefined })
+          update({ trip: current, pin: undefined })
           return
         }
       }
@@ -376,9 +384,11 @@ export default function RideFlow({ passenger, onBack }: { passenger: Account; on
   }
 
   async function prepareStart(id: string) {
-    const result = await request<{ qr: QR; viaje: Pick<Trip, 'estado'> }>('M6', `/api/viajes/${id}/arribo`, { method: 'PUT', token, body: {} })
+    // M6 marca el arribo (si hace falta) y le pide el PIN a M8. Si el PIN anterior venció o el
+    // conductor agotó los intentos, M8 devuelve uno nuevo; si sigue activo, devuelve el mismo.
+    const result = await request<{ pin: StartPin; viaje: Pick<Trip, 'estado'> }>('M6', `/api/viajes/${id}/arribo`, { method: 'PUT', token, body: {} })
     setNow(Date.now())
-    recordTransition(result.viaje.estado, result.qr)
+    recordTransition(result.viaje.estado, result.pin)
   }
 
   async function finish(id: string) {
@@ -467,7 +477,8 @@ export default function RideFlow({ passenger, onBack }: { passenger: Account; on
   const requestSeconds = ride?.expiresAt ? Math.max(0, Math.ceil((Date.parse(ride.expiresAt) - now) / 1000)) : 0
   const requestClosed = ride && closed(ride.status)
   const assigned = ride?.status === 'ASSIGNED'
-  const qrExpired = qr && Date.parse(qr.expiresAt) <= now
+  const pinExpired = pin && Date.parse(pin.expiresAt) <= now
+  const pinSeconds = pin ? Math.max(0, Math.ceil((Date.parse(pin.expiresAt) - now) / 1000)) : 0
   const locked = Boolean(busy)
   const checkingTrip = Boolean(tripId && verifiedTripId !== tripId && !completed && !canceled)
 
@@ -531,24 +542,23 @@ export default function RideFlow({ passenger, onBack }: { passenger: Account; on
               </>}
 
               {trip && !checkingTrip && !started && !completed && !canceled && <>
-                <h2>{qr && !qrExpired ? 'Mostrale el QR al conductor' : 'Confirmá el encuentro'}</h2>
-                {qr && !qrExpired
-                  ? <div className="ride-qr">
-                      <img src={qr.qrDataUrl} alt="QR de verificación del viaje" />
-                      <p><QrCode size={16} aria-hidden="true" /> El conductor debe validarlo para iniciar el viaje.</p>
-                      <label>Código alternativo
-                        <input className="input-field" value={qr.token} readOnly onFocus={(event) => event.currentTarget.select()} />
-                      </label>
+                <h2>{pin && !pinExpired ? 'Decile este PIN al conductor' : 'Confirmá el encuentro'}</h2>
+                {pin && !pinExpired
+                  ? <div className="ride-pin">
+                      <output className="ride-pin-code" aria-label={`PIN de inicio: ${pin.codigo.split('').join(' ')}`}>{pin.codigo}</output>
+                      <p><KeyRound size={16} aria-hidden="true" /> El conductor lo ingresa para iniciar el viaje. Tiene 3 intentos.</p>
+                      <p className="ride-muted">Vence en {Math.floor(pinSeconds / 60)}:{String(pinSeconds % 60).padStart(2, '0')}</p>
+                      <button className="btn-ghost" disabled={locked} onClick={() => void run('Generando PIN…', () => prepareStart(trip.id), ['EN_CURSO'])}>Generar PIN nuevo</button>
                     </div>
                   : <>
-                      <p>{qrExpired ? 'El código venció. Generá otro para el conductor.' : 'Generá el código cuando estés con tu conductor.'}</p>
-                      <button className="btn-primary" disabled={locked} onClick={() => void run('Solicitando QR…', () => prepareStart(trip.id), ['EN_CURSO'])}>{qr ? 'Renovar QR' : 'Mostrar QR de inicio'}</button>
+                      <p>{pinExpired ? 'El PIN venció. Generá otro para el conductor.' : 'Generá el PIN cuando estés con tu conductor.'}</p>
+                      <button className="btn-primary" disabled={locked} onClick={() => void run('Generando PIN…', () => prepareStart(trip.id), ['EN_CURSO'])}>{pin ? 'Generar PIN nuevo' : 'Mostrar PIN de inicio'}</button>
                     </>}
               </>}
 
               {trip && !checkingTrip && ['SOLICITADO', 'ASIGNADO', 'CONDUCTOR_EN_CAMINO', 'ARRIBADO', 'EN_CURSO'].includes(trip.estado) &&
                 <TripCancellation key={trip.id} trip={trip} actor="cliente" token={token} disabled={locked}
-                  onCancelled={(cancelledTrip) => update({ trip: cancelledTrip, qr: undefined, payment: undefined, receipt: undefined })} />}
+                  onCancelled={(cancelledTrip) => update({ trip: cancelledTrip, pin: undefined, payment: undefined, receipt: undefined })} />}
 
               {trip && !checkingTrip && started && <>
                 <h2>Viaje en curso</h2>

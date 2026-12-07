@@ -1,22 +1,15 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomInt } from "node:crypto";
 
-import QRCode from "qrcode";
+// Cantidad de dígitos del PIN de inicio de viaje.
+export const PIN_LENGTH = 3;
 
-export interface GeneratedQrToken {
-  readonly token: string;
-  readonly tokenHash: string;
-}
+// Patrón que debe cumplir un PIN: exactamente PIN_LENGTH dígitos (admite ceros a la izquierda).
+export const PIN_PATTERN = /^[0-9]{3}$/;
 
-const TOKEN_BYTE_LENGTH = 32;
-const QR_ERROR_CORRECTION_LEVEL = "M";
-
-export function generateQrToken(): GeneratedQrToken {
-  const token = randomBytes(TOKEN_BYTE_LENGTH).toString("base64url");
-  const tokenHash = createHash("sha256").update(token).digest("hex");
-
-  return { token, tokenHash };
-}
-
-export async function generateQrDataUrl(token: string): Promise<string> {
-  return QRCode.toDataURL(token, { errorCorrectionLevel: QR_ERROR_CORRECTION_LEVEL });
+// Genera un PIN aleatorio de 3 dígitos, entre "000" y "999".
+//
+// Se usa crypto.randomInt y no Math.random: Math.random no es criptográficamente seguro y su
+// secuencia se puede predecir. El número se completa con ceros a la izquierda, así 7 → "007".
+export function generatePin(): string {
+  return randomInt(0, 10 ** PIN_LENGTH).toString().padStart(PIN_LENGTH, "0");
 }

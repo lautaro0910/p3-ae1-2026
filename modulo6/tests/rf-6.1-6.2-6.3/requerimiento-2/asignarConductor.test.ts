@@ -3,22 +3,9 @@ import { solicitarViaje, asignarConductor } from '../../../src/rf-6.1-6.2-6.3/co
 import { mockRequest, mockResponse } from '../datos-prueba/mocks.js';
 import pool from '../../../src/rf-6.1-6.2-6.3/db/pool.js';
 
-// 1. Mock para simular la API de M8 (QR Service)
-vi.mock('../../../src/rf-6.1-6.2-6.3/services/qr.service.js', () => {
-  const codigos = new Map<string, string>();
-  return {
-    generarQR: vi.fn(async (tripId: string) => {
-      const codigo = `TEST-${tripId}`;
-      codigos.set(tripId, codigo);
-      return { codigo };
-    }),
-    validarQR: vi.fn(async (tripId: string, codigo: string) => {
-      return codigos.get(tripId) === codigo
-        ? { valido: true }
-        : { valido: false, motivo: 'QR inválido' };
-    }),
-  };
-});
+// Simula M8 (PIN de 3 dígitos en Redis con TTL y 3 intentos).
+vi.mock('../../../src/rf-6.1-6.2-6.3/services/pin.service.js', async () =>
+  (await import('../datos-prueba/m8-pin.mock.js')).crearMockPinM8());
 
 // 2. Mock para simular la API de M3 (Conductor Service) 
 vi.mock('../../../src/rf-6.1-6.2-6.3/services/conductor.service.js', () => ({

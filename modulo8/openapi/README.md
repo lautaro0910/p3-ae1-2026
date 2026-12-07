@@ -6,7 +6,7 @@ módulos y para el frontend común.
 
 | Archivo | Alcance |
 | --- | --- |
-| [`qr.openapi.yaml`](qr.openapi.yaml) | RF8.2: generación, validación, expiración y errores del QR. |
+| [`pin.openapi.yaml`](pin.openapi.yaml) | RF8.2: generación, validación, expiración, intentos y errores del PIN de inicio de viaje. |
 | [`receipts.openapi.yaml`](receipts.openapi.yaml) | RF8.3 y RF8.4: emisión, consulta, PDF y reenvío. |
 | [`rf85-support.yaml`](rf85-support.yaml) | RF8.5: detalle de tickets, estados e historial. |
 | [`notification-delivery.openapi.yaml`](notification-delivery.openapi.yaml) | RF8.7: registro de dispositivos y consulta de entregas. |

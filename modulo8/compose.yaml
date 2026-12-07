@@ -20,8 +20,10 @@ services:
       SUPPORT_DATABASE_URL: "postgres://m8_support:${SUPPORT_DB_PASSWORD:?SUPPORT_DB_PASSWORD must be configured}@postgres:5432/${POSTGRES_DB:-m8}"
       REDIS_URL: redis://redis:6379
       RABBITMQ_URL: "${M8_RABBITMQ_URL:?M8_RABBITMQ_URL must be configured}"
-      QR_TTL_SECONDS: "${QR_TTL_SECONDS:-300}"
-      QR_EXPIRED_GRACE_SECONDS: "${QR_EXPIRED_GRACE_SECONDS:-3600}"
+      # PIN de inicio de viaje: 5 minutos de vigencia y 3 intentos.
+      PIN_TTL_SECONDS: "${PIN_TTL_SECONDS:-300}"
+      PIN_EXPIRED_GRACE_SECONDS: "${PIN_EXPIRED_GRACE_SECONDS:-3600}"
+      PIN_MAX_ATTEMPTS: "${PIN_MAX_ATTEMPTS:-3}"
       QR_INTERNAL_API_KEY: "${QR_INTERNAL_API_KEY:?QR_INTERNAL_API_KEY must be configured}"
       RECEIPT_LINK_TTL_SECONDS: "${RECEIPT_LINK_TTL_SECONDS:-900}"
       M1_IDENTITY_URL: "${M1_IDENTITY_URL:-http://m1-identity-sandbox:4011/auth/validar-identidad-y-rol}"

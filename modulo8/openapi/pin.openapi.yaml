@@ -1,24 +1,25 @@
 openapi: 3.0.3
 
 info:
-  title: M8 - QR de verificación (RF-8.2)
-  version: 2.0.0
+  title: M8 - PIN de inicio de viaje (RF-8.2)
+  version: 3.0.0
   description: |
-    Contrato HTTP del servicio QR del Módulo 8. Documenta RF-8.2, QR de
-    verificación: generación de un QR temporal y de un solo uso asociado a un
-    viaje, y su validación para que M6 decida el inicio del viaje.
+    Contrato HTTP del servicio de PIN del Módulo 8. Documenta RF-8.2: generación
+    de un PIN de 3 dígitos asociado a un viaje y su validación para que M6
+    decida el inicio del viaje. Reemplaza al QR de verificación.
 
-    - El QR codifica únicamente un token opaco y aleatorio. No contiene el
-      `tripId` ni datos personales, de pago o del recorrido.
-    - M8 sólo genera, valida y consume el QR. M8 no inicia ni modifica el viaje:
-      la transición de estado la decide y ejecuta M6.
-    - M8 conserva el hash SHA-256 del token. Mientras el QR está activo, también
-      conserva el token opaco como dato operativo para poder responder reintentos
-      de generación sin crear QR duplicados.
-    - El estado de los QR vive en Redis, compartido por todas las instancias del
-      servicio. Si Redis no está disponible, las operaciones responden
-      `503 QR_STORE_UNAVAILABLE` y ningún QR se aprueba sin haberse consumido de
-      forma atómica.
+    - El PIN es un número aleatorio entre 000 y 999 generado con
+      `crypto.randomInt`. Vence a los 5 minutos (`PIN_TTL_SECONDS`).
+    - Se guarda en Redis con una clave por viaje (`m8:pin:trip:<sha256(tripId)>`)
+      y TTL, compartida por todas las instancias. La clave es el viaje y no el
+      PIN porque con 1000 valores posibles dos viajes pueden tener el mismo PIN.
+    - El conductor tiene 3 intentos (`PIN_MAX_ATTEMPTS`). Al tercer error el
+      PIN queda anulado y el pasajero debe generar otro.
+    - Comprobar el PIN, contar el intento y marcarlo como usado ocurre en un
+      único script Lua, atómico en Redis.
+    - M8 sólo genera, valida y consume el PIN. La transición de estado del viaje
+      la decide y ejecuta M6. Si Redis no está disponible, las operaciones
+      responden `503 PIN_STORE_UNAVAILABLE`.
 
 servers:
   - url: http://localhost:3000
@@ -26,9 +27,9 @@ servers:
 
 tags:
   - name: Health
-    description: Vitalidad y disponibilidad técnica del servicio QR.
-  - name: QR Verification
-    description: Generación y validación de QR temporales asociados a viajes.
+    description: Vitalidad y disponibilidad técnica del servicio de PIN.
+  - name: PIN
+    description: Generación y validación del PIN de inicio de viaje.
 
 paths:
   /health/live:
@@ -65,7 +66,7 @@ paths:
         - Health
       summary: Consultar la disponibilidad del servicio
       description: |
-        Indica si el servicio puede generar y validar QR. Redis es una
+        Indica si el servicio puede generar y validar el PIN. Redis es una
         dependencia crítica: sin Redis responde 503 con estado `unavailable`.
         Una verificación que no responde en 2 segundos cuenta como no disponible.
       operationId: getHealthReady
@@ -92,22 +93,22 @@ paths:
         '503':
           $ref: '#/components/responses/HealthNotReady'
 
-  /qr:
+  /pin:
     post:
       tags:
-        - QR Verification
-      summary: Generar un QR de verificación
+        - PIN
+      summary: Generar el PIN de inicio de viaje
       security:
         - QrServiceKey: []
       description: |
-        Genera un QR temporal y de un solo uso asociado al viaje indicado. El QR
-        codifica únicamente un token opaco; M8 no modifica el estado del viaje.
-        El QR vence según `QR_TTL_SECONDS`.
+        Genera un PIN de 3 dígitos para el viaje indicado y lo guarda en Redis
+        con TTL. El PIN vence según `PIN_TTL_SECONDS` (300 por defecto).
 
-        La operación es idempotente mientras exista un QR activo, no consumido y
-        no vencido para el mismo `tripId`: un reintento devuelve el mismo `token`,
-        `qrDataUrl` y `expiresAt`, sin extender el vencimiento.
-      operationId: generateQr
+        Mientras exista un PIN activo para el `tripId` (no usado, no vencido y
+        con intentos disponibles), un nuevo pedido devuelve el mismo `pin` y
+        `expiresAt`, sin extender el vencimiento. Si el PIN venció o se agotaron
+        los intentos, se genera uno nuevo con el contador en cero.
+      operationId: generatePin
       parameters:
         - $ref: '#/components/parameters/CorrelationId'
       requestBody:
@@ -115,26 +116,25 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/QrGenerationRequest'
+              $ref: '#/components/schemas/PinGenerationRequest'
             examples:
-              tripQr:
+              tripPin:
                 value:
                   tripId: trip-demo-001
       responses:
         '201':
-          description: QR generado correctamente, o QR activo existente devuelto de forma idempotente.
+          description: PIN generado, o PIN activo existente devuelto de forma idempotente.
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/QrGenerationResponse'
+                $ref: '#/components/schemas/PinGenerationResponse'
               examples:
-                generatedQr:
+                generatedPin:
                   value:
-                    token: valor-opaco-generado-por-m8
-                    qrDataUrl: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA...
+                    pin: '042'
                     expiresAt: '2026-09-01T12:05:00.000Z'
         '400':
           description: Solicitud inválida.
@@ -161,7 +161,7 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
-          description: Error interno al generar el QR.
+          description: Error interno al generar el PIN.
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
@@ -170,43 +170,33 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
               examples:
-                processingError:
-                  value:
-                    error:
-                      code: QR_PROCESSING_ERROR
-                      message: No fue posible generar el QR.
                 internalServerError:
                   $ref: '#/components/examples/InternalServerError'
         '503':
           $ref: '#/components/responses/StoreUnavailable'
 
-  /qr/validate:
+  /pin/validate:
     post:
       tags:
-        - QR Verification
-      summary: Validar y consumir un QR de verificación
+        - PIN
+      summary: Validar y consumir el PIN
       security:
         - QrServiceKey: []
       description: |
-        Valida que el token exista, corresponda al viaje indicado, continúe
-        vigente y no haya sido utilizado. Una validación exitosa consume el QR:
-        el QR es de un solo uso.
+        Valida que el viaje tenga un PIN, que no se haya usado, que siga vigente,
+        que queden intentos y que coincida con el ingresado. Una validación
+        exitosa consume el PIN (un solo uso).
 
-        La comprobación y el consumo son una única operación atómica, también
-        entre varias instancias del servicio. Ante validaciones concurrentes del
-        mismo QR con operaciones diferentes, exactamente una responde 200 y las
-        demás responden 409. Los reintentos de la misma operación y clave
-        recuperan el 200 previo.
+        Cada PIN incorrecto descuenta un intento. Al tercer error el PIN queda
+        anulado (429) y ni siquiera el PIN correcto lo habilita: el pasajero debe
+        generar uno nuevo con `POST /pin`.
 
-        M6 envía Idempotency-Key (UUID) y conserva su valor al reintentar la misma
-        validación. Si se perdió una respuesta después del consumo, el reintento
-        con la misma clave y los mismos datos recupera 200. Otra operación sobre
-        ese QR recibe 409. Sin esa clave, un 409 posterior a un 503 sigue siendo
-        ambiguo. El resultado se conserva mientras vive el registro del QR en Redis.
+        Todo ocurre en un único script Lua atómico en Redis: dos validaciones
+        simultáneas no pueden usar el mismo PIN ni saltearse el contador.
 
-        M8 no inicia ni modifica el viaje: con el resultado, M6 decide si inicia
-        el viaje.
-      operationId: validateQr
+        M6 envía Idempotency-Key (UUID) y lo repite al reintentar la misma
+        validación: si se perdió la respuesta, el reintento recupera el 200.
+      operationId: validatePin
       parameters:
         - $ref: '#/components/parameters/CorrelationId'
         - name: Idempotency-Key
@@ -221,28 +211,28 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/QrValidationRequest'
+              $ref: '#/components/schemas/PinValidationRequest'
             examples:
-              qrValidation:
+              pinValidation:
                 value:
                   tripId: trip-demo-001
-                  token: valor-opaco-generado-por-m8
+                  pin: '042'
       responses:
         '200':
-          description: QR válido y consumido correctamente.
+          description: PIN correcto y consumido.
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/QrValidationResponse'
+                $ref: '#/components/schemas/PinValidationResponse'
               examples:
-                validatedQr:
+                validatedPin:
                   value:
                     valid: true
         '400':
-          description: Solicitud inválida.
+          description: Solicitud inválida. Un PIN que no tiene exactamente 3 dígitos se rechaza acá y no descuenta intentos.
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
@@ -257,18 +247,14 @@ paths:
                       code: VALIDATION_ERROR
                       message: La solicitud contiene datos inválidos.
                       details:
-                        - field: token
-                          reason: Debe ser un string con longitud mínima de 1.
+                        - field: pin
+                          reason: Debe tener exactamente 3 dígitos numéricos.
                 malformedJson:
                   $ref: '#/components/examples/MalformedJson'
         '404':
           description: |
-            No se encontró un QR correspondiente al token y viaje indicados.
-            Cubre tanto un token inexistente como un QR que no corresponde al
-            viaje indicado: la respuesta es idéntica, para no revelar si el token
-            existe para otro viaje. En ningún caso se consume el QR. También se
-            responde 404 cuando el QR venció y ya terminó el margen durante el
-            cual se informa 410.
+            El viaje no tiene PIN: nunca se generó o Redis ya borró la clave
+            (terminó el margen posterior al vencimiento).
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
@@ -277,15 +263,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
               examples:
-                qrNotFound:
+                pinNotFound:
                   value:
                     error:
-                      code: QR_NOT_FOUND
-                      message: No se encontró un QR correspondiente al token y viaje indicados.
+                      code: PIN_NOT_FOUND
+                      message: El viaje no tiene un PIN activo. El pasajero debe generar uno.
         '409':
           description: |
-            El QR ya fue utilizado por otra operación, o la misma
-            Idempotency-Key se reutilizó con otro viaje o token.
+            El PIN ya fue utilizado, o la misma Idempotency-Key se reutilizó con
+            otro viaje o PIN.
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
@@ -294,16 +280,16 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
               examples:
-                qrAlreadyUsed:
+                pinAlreadyUsed:
                   value:
                     error:
-                      code: QR_ALREADY_USED
-                      message: El QR ya fue utilizado.
+                      code: PIN_ALREADY_USED
+                      message: El PIN ya fue utilizado.
         '410':
           description: |
-            El QR venció. Se informa durante un margen posterior al vencimiento
-            (`QR_EXPIRED_GRACE_SECONDS`); terminado ese margen el QR deja de
-            existir y la validación responde 404. Un QR vencido nunca se consume.
+            El PIN venció. Se informa durante un margen posterior al vencimiento
+            (`PIN_EXPIRED_GRACE_SECONDS`); terminado ese margen la validación
+            responde 404.
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
@@ -312,17 +298,50 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
               examples:
-                qrExpired:
+                pinExpired:
                   value:
                     error:
-                      code: QR_EXPIRED
-                      message: El QR ha vencido.
+                      code: PIN_EXPIRED
+                      message: El PIN venció. El pasajero debe generar uno nuevo.
+        '422':
+          description: PIN incorrecto. Se descontó un intento; `details` informa los intentos restantes.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                pinIncorrect:
+                  value:
+                    error:
+                      code: PIN_INCORRECT
+                      message: El PIN no es correcto. Te quedan 2 intentos.
+                      details:
+                        - field: attemptsLeft
+                          reason: '2'
+        '429':
+          description: Se agotaron los 3 intentos y el PIN quedó anulado.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                tooManyAttempts:
+                  value:
+                    error:
+                      code: PIN_TOO_MANY_ATTEMPTS
+                      message: Se agotaron los intentos. El PIN quedó anulado y el pasajero debe generar uno nuevo.
         '401':
           $ref: '#/components/responses/Unauthorized'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
-          description: Error interno inesperado al validar el QR.
+          description: Error interno inesperado al validar el PIN.
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
@@ -413,8 +432,8 @@ components:
 
     StoreUnavailable:
       description: |
-        El almacenamiento de QR (Redis) no está disponible o no respondió a
-        tiempo. La operación no se aprueba (fail-closed): ningún QR se valida sin
+        El almacenamiento de PIN (Redis) no está disponible o no respondió a
+        tiempo. La operación no se aprueba (fail-closed): ningún PIN se valida sin
         haberse consumido de forma atómica. La respuesta no incluye detalles
         internos. El cliente puede reintentar después de `Retry-After`.
       headers:
@@ -430,8 +449,8 @@ components:
             storeUnavailable:
               value:
                 error:
-                  code: QR_STORE_UNAVAILABLE
-                  message: El servicio de QR no está disponible en este momento. Intente nuevamente más tarde.
+                  code: PIN_STORE_UNAVAILABLE
+                  message: El servicio de PIN no está disponible en este momento. Intente nuevamente más tarde.
 
     HealthReady:
       description: Servicio disponible; Redis responde.
@@ -481,7 +500,7 @@ components:
           type: string
           enum:
             - ok
-          description: Indica que el proceso HTTP del servicio QR está vivo.
+          description: Indica que el proceso HTTP del servicio de PIN está vivo.
         service:
           $ref: '#/components/schemas/ServiceName'
 
@@ -531,7 +550,7 @@ components:
         - qr
       description: Identificador estable del servicio.
 
-    QrGenerationRequest:
+    PinGenerationRequest:
       type: object
       additionalProperties: false
       required:
@@ -543,46 +562,37 @@ components:
           description: Identificador del viaje informado por M6.
           example: trip-demo-001
 
-    QrGenerationResponse:
+    PinGenerationResponse:
       type: object
       additionalProperties: false
       required:
-        - token
-        - qrDataUrl
+        - pin
         - expiresAt
       properties:
-        token:
-          type: string
-          minLength: 1
-          description: Token opaco codificado por el QR, sin información sensible.
-          example: valor-opaco-generado-por-m8
-        qrDataUrl:
-          $ref: '#/components/schemas/QrDataUrl'
+        pin:
+          $ref: '#/components/schemas/Pin'
         expiresAt:
           type: string
           format: date-time
-          description: Fecha y hora a partir de la cual el QR deja de ser válido.
+          description: Fecha y hora a partir de la cual el PIN deja de ser válido.
           example: '2026-09-01T12:05:00.000Z'
 
-    QrValidationRequest:
+    PinValidationRequest:
       type: object
       additionalProperties: false
       required:
         - tripId
-        - token
+        - pin
       properties:
         tripId:
           type: string
           minLength: 1
-          description: Identificador del viaje para el que se valida el QR.
+          description: Identificador del viaje para el que se valida el PIN.
           example: trip-demo-001
-        token:
-          type: string
-          minLength: 1
-          description: Token opaco obtenido al leer el QR.
-          example: valor-opaco-generado-por-m8
+        pin:
+          $ref: '#/components/schemas/Pin'
 
-    QrValidationResponse:
+    PinValidationResponse:
       type: object
       additionalProperties: false
       required:
@@ -592,13 +602,13 @@ components:
           type: boolean
           enum:
             - true
-          description: Indica que M8 validó y consumió correctamente el QR.
+          description: Indica que M8 validó y consumió correctamente el PIN.
 
-    QrDataUrl:
+    Pin:
       type: string
-      pattern: '^data:image/png;base64,'
-      description: Data URL PNG de un QR que codifica únicamente el token opaco.
-      example: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA...
+      pattern: '^[0-9]{3}$'
+      description: PIN de 3 dígitos. Es un string para conservar los ceros a la izquierda ("007").
+      example: '042'
 
     ErrorResponse:
       type: object
@@ -636,11 +646,12 @@ components:
         - IDEMPOTENCY_CONFLICT
         - VALIDATION_ERROR
         - UNSUPPORTED_MEDIA_TYPE
-        - QR_NOT_FOUND
-        - QR_EXPIRED
-        - QR_ALREADY_USED
-        - QR_PROCESSING_ERROR
-        - QR_STORE_UNAVAILABLE
+        - PIN_NOT_FOUND
+        - PIN_EXPIRED
+        - PIN_ALREADY_USED
+        - PIN_INCORRECT
+        - PIN_TOO_MANY_ATTEMPTS
+        - PIN_STORE_UNAVAILABLE
         - INTERNAL_SERVER_ERROR
       example: VALIDATION_ERROR
 

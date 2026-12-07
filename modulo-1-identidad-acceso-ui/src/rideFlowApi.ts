@@ -56,9 +56,9 @@ export interface Trip {
   completadoAt?: string | null
   destinoConfirmadoAt?: string | null
 }
-export interface QR {
-  token: string
-  qrDataUrl: string
+/** PIN de 3 dígitos que el pasajero le dicta al conductor para iniciar el viaje. */
+export interface StartPin {
+  codigo: string
   expiresAt: string
 }
 export interface Payment {

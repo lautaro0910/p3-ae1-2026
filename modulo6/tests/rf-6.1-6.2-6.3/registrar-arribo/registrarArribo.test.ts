@@ -20,29 +20,9 @@ vi.mock('../../../src/rf-6.1-6.2-6.3/services/conductor.service', () => ({
   })),
 }));
 
-vi.mock('../../../src/rf-6.1-6.2-6.3/services/qr.service.js', () => {
-  const codigos = new Map<string, string>();
-  let generation = 0;
-  class M8ApiError extends Error {
-    constructor(readonly status: number, readonly code: string, readonly retryAfter?: string) {
-      super(code);
-    }
-  }
-
-  return {
-    M8ApiError,
-    generarQR: vi.fn(async (tripId: string) => {
-      const token = `TEST-${tripId}-${++generation}`;
-      codigos.set(tripId, token);
-      return { token, qrDataUrl: 'data:image/png;base64,test', expiresAt: new Date(Date.now() + 300_000).toISOString() };
-    }),
-    validarQR: vi.fn(async (tripId: string, codigo: string) => {
-      return codigos.get(tripId) === codigo
-        ? { valid: true }
-        : { valid: false };
-    }),
-  };
-});
+// Simula M8 (PIN de 3 dígitos en Redis con TTL y 3 intentos).
+vi.mock('../../../src/rf-6.1-6.2-6.3/services/pin.service.js', async () =>
+  (await import('../datos-prueba/m8-pin.mock.js')).crearMockPinM8());
 
 describe('Registrar Arribo del Conductor', () => {
 
@@ -70,10 +50,12 @@ describe('Registrar Arribo del Conductor', () => {
 
     expect(res3.statusCode).toBe(200);
     expect(res3.data.viaje.estado).toBe('ARRIBADO');
-    expect(res3.data.qr.token).toBeDefined();
-    expect(res3.data.qr.expiresAt).toBeDefined();
-    const qrService = await import('../../../src/rf-6.1-6.2-6.3/services/qr.service.js');
-    expect(qrService.generarQR).toHaveBeenCalledTimes(1);
+    expect(res3.data.pin.codigo).toMatch(/^[0-9]{3}$/);
+    expect(res3.data.pin.expiresAt).toBeDefined();
+    // El PIN no se guarda en la base de M6: vive sólo en Redis (M8).
+    expect(res3.data.viaje.codigoVerificacion).toBeNull();
+    const pinService = await import('../../../src/rf-6.1-6.2-6.3/services/pin.service.js');
+    expect(pinService.generarPin).toHaveBeenCalledTimes(1);
 
     const conductorService = await import('../../../src/rf-6.1-6.2-6.3/services/conductor.service.js');
     const rabbitService = await import('../../../src/rf-6.1-6.2-6.3/services/rabbitmq.service.js');
@@ -84,13 +66,14 @@ describe('Registrar Arribo del Conductor', () => {
     await registrarArribo(req3 as any, retry as any);
 
     expect(retry.statusCode).toBe(200);
-    expect(retry.data.qr.token).toBe(res3.data.qr.token);
-    expect(qrService.generarQR).toHaveBeenCalledTimes(1);
+    // Volver a pedirlo devuelve el mismo PIN mientras siga activo (M8 lo reutiliza).
+    expect(retry.data.pin.codigo).toBe(res3.data.pin.codigo);
+    expect(pinService.generarPin).toHaveBeenCalledTimes(2);
     expect(conductorService.consultarEstadoConductor).not.toHaveBeenCalled();
     expect(rabbitService.publicarEvento).not.toHaveBeenCalled();
   });
 
-  it('recupera el QR tras perderse la respuesta de M8 sin repetir M3 ni el evento', async () => {
+  it('recupera el PIN tras perderse la respuesta de M8 sin repetir M3 ni el evento', async () => {
     const created = mockResponse();
     await solicitarViaje(
       mockRequest({ clienteId: 'cliente-retry', origen: 'A', destino: 'B' }) as any,
@@ -99,18 +82,16 @@ describe('Registrar Arribo del Conductor', () => {
     const viajeId = created.data.id;
     await asignarConductor(mockRequest({ conductorId: 'conductor-retry' }, { id: viajeId }) as any, mockResponse() as any);
 
-    const qrService = await import('../../../src/rf-6.1-6.2-6.3/services/qr.service.js');
+    const pinService = await import('../../../src/rf-6.1-6.2-6.3/services/pin.service.js');
     const conductorService = await import('../../../src/rf-6.1-6.2-6.3/services/conductor.service.js');
     const rabbitService = await import('../../../src/rf-6.1-6.2-6.3/services/rabbitmq.service.js');
-    const tokenRecuperado = 'QR_RECUPERADO_DESPUES_DE_TIMEOUT';
-    const qrRecuperado = {
-      token: tokenRecuperado,
-      qrDataUrl: 'data:image/png;base64,recovered',
+    const pinRecuperado = {
+      pin: '314',
       expiresAt: new Date(Date.now() + 300_000).toISOString(),
     };
-    vi.mocked(qrService.generarQR)
-      .mockRejectedValueOnce(new qrService.M8ApiError(503, 'M8_UNAVAILABLE', '2'))
-      .mockResolvedValueOnce(qrRecuperado);
+    vi.mocked(pinService.generarPin)
+      .mockRejectedValueOnce(new pinService.M8ApiError(503, 'M8_UNAVAILABLE', '2'))
+      .mockResolvedValueOnce(pinRecuperado);
     vi.mocked(conductorService.consultarEstadoConductor).mockClear();
     vi.mocked(rabbitService.publicarEvento).mockClear();
 
@@ -126,7 +107,7 @@ describe('Registrar Arribo del Conductor', () => {
     await registrarArribo(mockRequest({}, { id: viajeId }) as any, retry as any);
 
     expect(retry.statusCode).toBe(200);
-    expect(retry.data.qr).toEqual(qrRecuperado);
+    expect(retry.data.pin).toEqual({ codigo: '314', expiresAt: pinRecuperado.expiresAt });
     expect(conductorService.consultarEstadoConductor).toHaveBeenCalledTimes(1);
     expect(rabbitService.publicarEvento).toHaveBeenCalledTimes(1);
   });
