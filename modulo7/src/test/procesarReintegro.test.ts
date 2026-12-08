@@ -34,6 +34,12 @@ const eventoCliente: EventoCancelacionM6 = {
   motivo: "tardó demasiado en llegar",
   evento: "cancelacion_cliente",
   timestamp: "2026-09-28T20:10:00Z",
+  // Datos reales del viaje que manda M6 (RF-7.4).
+  estadoAnterior: "CONDUCTOR_EN_CAMINO",
+  tarifa: 2400,
+  moneda: "ARS",
+  tipoVehiculo: "auto",
+  asignadoAt: "2026-09-28T20:00:00Z",
 };
 
 const eventoConductor: EventoCancelacionM6 = {
@@ -231,5 +237,61 @@ describe("caída de la base de datos (Supabase)", () => {
 
     await expect(procesarReintegro(eventoCliente)).rejects.toThrow("connection refused");
     expect(publicar).not.toHaveBeenCalled(); // no avisa un reintegro que no llegó a guardarse
+  });
+});
+
+// DATOS REALES DEL VIAJE (RF-7.4) — antes se usaban $5.000, auto y "asignado" para todos
+
+describe("cargo con los datos reales del viaje", () => {
+  it("manda a RF-7.4 la tarifa, el vehículo, el estado y la hora de asignación reales", async () => {
+    await procesarReintegro({ ...eventoCliente, tipoVehiculo: "moto", tarifa: 1680, estadoAnterior: "ARRIBADO" });
+
+    expect(obtenerCargo).toHaveBeenCalledWith({
+      tripId: "V-1",
+      requestedBy: "cliente",
+      vehicleType: "moto",
+      tripStatus: "arribado",
+      estimatedFare: 1680,
+      assignedAt: "2026-09-28T20:00:00Z",
+      cancelledAt: "2026-09-28T20:10:00Z",
+    });
+  });
+
+  it("traduce los estados de M6 al formato de RF-7.4", async () => {
+    const casos: Array<[string, string]> = [
+      ["SOLICITADO", "solicitado"],
+      ["ASIGNADO", "asignado"],
+      ["CONDUCTOR_EN_CAMINO", "conductor_en_camino"],
+      ["ARRIBADO", "arribado"],
+      ["EN_CURSO", "arribado"],
+    ];
+    for (const [m6, rf74] of casos) {
+      vi.mocked(obtenerCargo).mockClear();
+      await procesarReintegro({ ...eventoCliente, estadoAnterior: m6 });
+      expect(obtenerCargo).toHaveBeenCalledWith(expect.objectContaining({ tripStatus: rf74 }));
+    }
+  });
+
+  it("sin tarifa fija no se cobra un monto inventado: sin_cargo y queda en el log", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const resultado = await procesarReintegro({ ...eventoCliente, tarifa: null });
+
+    expect(resultado).toBe("sin_cargo");
+    expect(obtenerCargo).not.toHaveBeenCalled();
+    expect(insertarReintegro).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("un evento viejo (sin datos del viaje) tampoco cobra los $5.000 de antes", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { estadoAnterior, tarifa, moneda, tipoVehiculo, asignadoAt, ...eventoViejo } = eventoCliente;
+
+    const resultado = await procesarReintegro(eventoViejo);
+
+    expect(resultado).toBe("sin_cargo");
+    expect(obtenerCargo).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

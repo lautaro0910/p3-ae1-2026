@@ -18,6 +18,12 @@ export interface Rf6Viaje {
   destino?: string;
   /** Id de la solicitud en M5; lo guarda M6 al crear el viaje desde el despacho. */
   rideRequestId?: string | null;
+  /** RF-7.1: precio fijo del viaje (estimación guardada en M7). */
+  tarifaFija?: number | null;
+  tarifaMoneda?: string | null;
+  tipoVehiculo?: 'auto' | 'moto' | null;
+  /** Hora en que se asignó el conductor (inicio del período de gracia). */
+  asignadoAt?: string | null;
 }
 
 export interface Rf6ApiClient {
@@ -172,6 +178,13 @@ export function createViajeApi(options: ViajeApiOptions): Server {
         motivo,
         evento: actor === 'conductor' ? 'cancelacion_conductor' : routingKey,
         timestamp: new Date().toISOString(),
+        // RF-7.4: datos reales del viaje para que M7 calcule el cargo por cancelación.
+        // `viaje` se leyó antes de cancelar, así que su estado es el que tenía al cancelarse.
+        estadoAnterior: viaje.estado,
+        tarifa: viaje.tarifaFija ?? null,
+        moneda: viaje.tarifaMoneda ?? null,
+        tipoVehiculo: viaje.tipoVehiculo ?? null,
+        asignadoAt: viaje.asignadoAt ?? null,
       });
       return send(response, 200, { viaje: viajeCancelado });
     } catch (error) {

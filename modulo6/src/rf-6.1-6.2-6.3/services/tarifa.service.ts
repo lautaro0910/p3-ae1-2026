@@ -18,6 +18,8 @@ export interface TarifaFijada {
     estimacionId: string;
     monto: number;
     moneda: string;
+    // Tipo de vehículo con el que se estimó ('auto' o 'moto'). Lo usa el cargo por cancelación.
+    tipoVehiculo: 'auto' | 'moto' | null;
 }
 
 // Devuelve la tarifa guardada o null si no se pudo obtener (venció, no existe, M7 o Redis caídos).
@@ -34,6 +36,7 @@ export async function obtenerTarifaFijada(estimacionId: string): Promise<TarifaF
             estimacionId,
             monto,
             moneda: typeof data?.currency === 'string' && data.currency ? data.currency : 'ARS',
+            tipoVehiculo: data?.vehicleType === 'auto' || data?.vehicleType === 'moto' ? data.vehicleType : null,
         };
     } catch (error) {
         const status = axios.isAxiosError(error) ? error.response?.status : undefined;

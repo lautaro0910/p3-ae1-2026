@@ -57,7 +57,7 @@ let extensionSchemaPromise: Promise<void> | undefined;
  * Versión del esquema que crea ESQUEMA_SQL. Subirla cada vez que se cambie ese SQL, para que
  * las bases existentes lo vuelvan a aplicar una vez.
  */
-const ESQUEMA_VERSION = 5;
+const ESQUEMA_VERSION = 6;
 
 async function ensureExtensionSchema(): Promise<void> {
     extensionSchemaPromise ??= aplicarEsquema().catch((error: unknown) => {
@@ -127,6 +127,7 @@ const ESQUEMA_SQL = `
         ALTER TABLE viajes ADD COLUMN IF NOT EXISTS estimacion_tarifa_id VARCHAR(80);
         ALTER TABLE viajes ADD COLUMN IF NOT EXISTS tarifa_fija NUMERIC(12, 2);
         ALTER TABLE viajes ADD COLUMN IF NOT EXISTS tarifa_moneda VARCHAR(3);
+        ALTER TABLE viajes ADD COLUMN IF NOT EXISTS tipo_vehiculo VARCHAR(10);
         -- Recuperar el actor de cancelaciones anteriores desde el historial inmutable.
         UPDATE viajes v SET cancelado_por = 'conductor'
         WHERE v.estado = 'CANCELADO' AND v.cancelado_por IS NULL
@@ -207,8 +208,8 @@ export async function crear(viaje: Viaje): Promise<Viaje> {
             `INSERT INTO viajes (
                 id, cliente_id, client_user_id, conductor_id, driver_user_id, ride_request_id, idempotency_key,
                 estado, origen, destino, codigo_verificacion, fecha_creacion,
-                estimacion_tarifa_id, tarifa_fija, tarifa_moneda
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+                estimacion_tarifa_id, tarifa_fija, tarifa_moneda, tipo_vehiculo
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
             [
                 viaje.id,
                 viaje.clienteId,
@@ -225,6 +226,7 @@ export async function crear(viaje: Viaje): Promise<Viaje> {
                 viaje.estimacionTarifaId ?? null,
                 viaje.tarifaFija ?? null,
                 viaje.tarifaMoneda ?? null,
+                viaje.tipoVehiculo ?? null,
             ]
         );
         // RF-6.7: la solicitud es el primer hecho del historial.
@@ -331,6 +333,18 @@ export async function buscarInicioViaje(id: string, db: Pick<PoolClient, 'query'
          WHERE viaje_id = $1 AND estado_nuevo = $2
          ORDER BY id DESC LIMIT 1`,
         [id, EstadoViaje.EN_CURSO],
+    );
+    return rows[0]?.timestamp ? new Date(rows[0].timestamp) : null;
+}
+
+// Hora en que se asignó el conductor: primera transición a ASIGNADO o CONDUCTOR_EN_CAMINO.
+// M7 la usa para el período de gracia del cargo por cancelación.
+export async function buscarAsignacionViaje(id: string, db: Pick<PoolClient, 'query'> = pool): Promise<Date | null> {
+    const { rows } = await db.query(
+        `SELECT timestamp FROM viaje_transiciones
+         WHERE viaje_id = $1 AND estado_nuevo IN ($2, $3)
+         ORDER BY id ASC LIMIT 1`,
+        [id, EstadoViaje.ASIGNADO, EstadoViaje.CONDUCTOR_EN_CAMINO],
     );
     return rows[0]?.timestamp ? new Date(rows[0].timestamp) : null;
 }
@@ -805,6 +819,7 @@ function mapRow(row: any): Viaje {
         // NUMERIC llega como string desde pg.
         tarifaFija: row.tarifa_fija === null || row.tarifa_fija === undefined ? null : Number(row.tarifa_fija),
         tarifaMoneda: row.tarifa_moneda ?? null,
+        tipoVehiculo: row.tipo_vehiculo === 'auto' || row.tipo_vehiculo === 'moto' ? row.tipo_vehiculo : null,
         fechaCreacion: row.fecha_creacion,
     };
 }

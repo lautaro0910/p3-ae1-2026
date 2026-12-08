@@ -147,28 +147,41 @@ export function calcularCargoCancelacion(
     });
   }
 
-  if (tripStatus === "asignado") {
-    let elapsedSeconds: number | null = null;
-
-    if (assignedAt) {
-      const assignedTime = new Date(assignedAt).getTime();
-      const cancelTime = cancelledAt ? new Date(cancelledAt).getTime() : Date.now();
+  // Segundos desde que se asignó el conductor (null si no se conoce la hora de asignación).
+  let elapsedSeconds: number | null = null;
+  if (assignedAt) {
+    const assignedTime = new Date(assignedAt).getTime();
+    const cancelTime = cancelledAt ? new Date(cancelledAt).getTime() : Date.now();
+    if (Number.isFinite(assignedTime) && Number.isFinite(cancelTime)) {
       elapsedSeconds = Math.max(0, Math.floor((cancelTime - assignedTime) / 1000));
     }
+  }
 
-    if (elapsedSeconds !== null && elapsedSeconds <= GRACE_PERIOD_SECONDS) {
-      return buildResponse(tripId, requestedBy, 0, {
-        ruleApplied: "dentro_de_periodo_de_gracia",
-        vehicleMultiplier,
-        baseAmount: 0,
-        minClamp: null,
-        maxClamp: null,
-        elapsedSecondsSinceAssignment: elapsedSeconds,
-        gracePeriodSeconds: GRACE_PERIOD_SECONDS,
-      });
-    }
+  // Período de gracia: los primeros 120 s después de la asignación, cancelar no tiene cargo.
+  // Vale para "asignado" y también para "conductor_en_camino": en M6 el viaje pasa directo de
+  // SOLICITADO a CONDUCTOR_EN_CAMINO cuando el conductor acepta, así que si la gracia sólo
+  // contara en "asignado" nunca se aplicaría. Con el conductor ya en el lugar (arribado) no hay
+  // gracia.
+  if (
+    (tripStatus === "asignado" || tripStatus === "conductor_en_camino") &&
+    elapsedSeconds !== null &&
+    elapsedSeconds <= GRACE_PERIOD_SECONDS
+  ) {
+    return buildResponse(tripId, requestedBy, 0, {
+      ruleApplied: "dentro_de_periodo_de_gracia",
+      vehicleMultiplier,
+      baseAmount: 0,
+      minClamp: null,
+      maxClamp: null,
+      elapsedSecondsSinceAssignment: elapsedSeconds,
+      gracePeriodSeconds: GRACE_PERIOD_SECONDS,
+    });
+  }
 
-    const baseAmount = estimatedFare * ASSIGNED_RATE * vehicleMultiplier;
+  if (tripStatus === "asignado") {
+    // La tarifa ya incluye el multiplicador del vehículo (la de una moto ya es 0,7 de la de un
+    // auto), así que no se vuelve a aplicar: antes se aplicaba dos veces.
+    const baseAmount = estimatedFare * ASSIGNED_RATE;
     const charge = round2(clamp(baseAmount, ASSIGNED_MIN, ASSIGNED_MAX));
 
     return buildResponse(tripId, requestedBy, charge, {
@@ -183,7 +196,8 @@ export function calcularCargoCancelacion(
   }
 
   // tripStatus === "conductor_en_camino" | "arribado"
-  const baseAmount = estimatedFare * ARRIVED_RATE * vehicleMultiplier;
+  // Igual que arriba: el multiplicador del vehículo ya está en la tarifa.
+  const baseAmount = estimatedFare * ARRIVED_RATE;
   const charge = round2(clamp(baseAmount, ARRIVED_MIN, ARRIVED_MAX));
 
   return buildResponse(tripId, requestedBy, charge, {

@@ -82,3 +82,14 @@ Cada estimación se guarda en Redis (`m7:tarifa:estimacion:<id>`) durante 30 min
 viaje; M6 lee el valor con `GET /tarifa/estimacion/{id}` y lo fija en el viaje. Al finalizar se
 cobra ese precio, sin recalcularlo con el tiempo real. Si la estimación venció o Redis no
 responde, el viaje se crea igual y la tarifa se recalcula al finalizar.
+
+## Cargo por cancelación con datos reales (RF-7.4 / RF-7.5)
+
+Al cancelar, M6 manda en el evento `cancelacion_cliente` la tarifa fija del viaje, el tipo de
+vehículo, el estado que tenía antes de cancelarse y la hora en que se asignó el conductor. El
+reintegro calcula el cargo con esos datos (antes usaba $5.000, auto y "asignado" para todos).
+
+- Período de gracia: los primeros 120 s desde la asignación no tienen cargo, tanto en `asignado`
+  como en `conductor_en_camino` (M6 pasa directo a ese estado cuando el conductor acepta).
+- La tarifa ya incluye el multiplicador del vehículo, así que el cargo no lo vuelve a aplicar.
+- Si el viaje no tiene tarifa fija, no se cobra cargo y queda registrado en el log.

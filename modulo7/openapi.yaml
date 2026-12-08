@@ -181,8 +181,9 @@ paths:
       description: >
         RF-7.4. Calcula cuánto debe pagar el cliente por cancelar según el estado del viaje.
         Reglas: sin conductor asignado → $0; conductor cancela → $0; dentro de período de gracia
-        (120s desde asignación) → $0; estado asignado → 20% del estimatedFare (mín $300, máx $1500);
-        conductor_en_camino o arribado → 50% (mín $500, máx $3000). Aplica multiplicador de vehículo.
+        (120s desde asignación, en asignado o conductor_en_camino) → $0; estado asignado → 20% del estimatedFare
+        (mín $300, máx $1500); conductor_en_camino o arribado → 50% (mín $500, máx $3000). estimatedFare es la
+        tarifa real del viaje, que ya incluye el multiplicador del vehículo, por eso no se vuelve a aplicar.
       requestBody:
         required: true
         content:

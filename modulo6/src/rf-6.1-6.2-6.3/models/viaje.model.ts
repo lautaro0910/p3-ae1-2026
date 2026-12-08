@@ -31,5 +31,7 @@ export interface Viaje {
     estimacionTarifaId?: string | null;
     tarifaFija?: number | null;
     tarifaMoneda?: string | null;
+    // 'auto' o 'moto', tomado de la estimación. Lo necesita M7 para el cargo por cancelación.
+    tipoVehiculo?: 'auto' | 'moto' | null;
     fechaCreacion: Date;
 }

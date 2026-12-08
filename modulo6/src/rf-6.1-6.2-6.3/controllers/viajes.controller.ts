@@ -95,6 +95,10 @@ function viajeRespuestaLegacy(viaje: Viaje, completadoAt?: Date | null) {
         destino: viaje.destino,
         fechaCreacion: viaje.fechaCreacion,
         rideRequestId: viaje.rideRequestId ?? null,
+        // RF-7.1/RF-7.4: precio fijo y vehículo, para el cargo por cancelación en M7.
+        tarifaFija: viaje.tarifaFija ?? null,
+        tarifaMoneda: viaje.tarifaMoneda ?? null,
+        tipoVehiculo: viaje.tipoVehiculo ?? null,
         ...(completadoAt ? { completadoAt } : {}),
     };
 }
@@ -153,6 +157,7 @@ export const solicitarViaje = async (req: Request, res: Response): Promise<any> 
         estimacionTarifaId: tarifa?.estimacionId ?? null,
         tarifaFija: tarifa?.monto ?? null,
         tarifaMoneda: tarifa?.moneda ?? null,
+        tipoVehiculo: tarifa?.tipoVehiculo ?? null,
         fechaCreacion: new Date()
     };
 
@@ -175,8 +180,12 @@ export const obtenerViaje = async (req: Request, res: Response): Promise<any> =>
     let viaje: Viaje | null;
     let completadoAt: Date | null = null;
     let iniciadoAt: Date | null = null;
+    let asignadoAt: Date | null = null;
     try {
         viaje = await viajeRepo.buscarPorId(id);
+        if (viaje && viaje.estado !== EstadoViaje.SOLICITADO) {
+            asignadoAt = await viajeRepo.buscarAsignacionViaje(id);
+        }
         if (viaje?.estado === EstadoViaje.EN_CURSO || viaje?.estado === EstadoViaje.COMPLETADO) {
             iniciadoAt = await viajeRepo.buscarInicioViaje(id);
         }
@@ -189,7 +198,7 @@ export const obtenerViaje = async (req: Request, res: Response): Promise<any> =>
     }
 
     if (!viaje) return res.status(404).json({ error: 'Viaje no encontrado' });
-    return res.json({ ...viajeRespuestaLegacy(viaje, completadoAt), iniciadoAt, destinoConfirmadoAt: viaje.destinoConfirmadoAt ?? null });
+    return res.json({ ...viajeRespuestaLegacy(viaje, completadoAt), asignadoAt, iniciadoAt, destinoConfirmadoAt: viaje.destinoConfirmadoAt ?? null });
 };
 
 export const cancelarViaje = async (req: Request, res: Response): Promise<any> => {

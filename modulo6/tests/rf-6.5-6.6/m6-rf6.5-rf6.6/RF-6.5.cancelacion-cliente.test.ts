@@ -47,6 +47,46 @@ describe('RF-6.5 - Cancelación por cliente', () => {
     expect(running.events.messages[0]).toMatchObject({ routingKey: 'cancelacion_cliente' });
   });
 
+  it('RF-7.4: el evento lleva la tarifa fija, el vehículo, el estado previo y la hora de asignación', async () => {
+    const viaje = {
+      id: 'V-TARIFA', clienteId: 'C-T', conductorId: 'D-T', estado: 'CONDUCTOR_EN_CAMINO',
+      tarifaFija: 2400, tarifaMoneda: 'ARS', tipoVehiculo: 'moto' as const, asignadoAt: '2026-09-28T20:00:00.000Z',
+    };
+    const running = await startServices(new Map([[viaje.id, viaje]]));
+    services.api = running.api;
+
+    const response = await fetch(`${running.url}/api/viajes/V-TARIFA/cancelacion-cliente`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ motivo: 'Tardaba mucho' }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(running.events.messages[0]).toMatchObject({
+      routingKey: 'cancelacion_cliente',
+      payload: {
+        viajeId: 'V-TARIFA',
+        estadoAnterior: 'CONDUCTOR_EN_CAMINO',
+        tarifa: 2400,
+        moneda: 'ARS',
+        tipoVehiculo: 'moto',
+        asignadoAt: '2026-09-28T20:00:00.000Z',
+      },
+    });
+  });
+
+  it('RF-7.4: sin tarifa fija el evento la manda en null (M7 no cobra)', async () => {
+    const viaje = { id: 'V-SIN', clienteId: 'C-S', conductorId: 'D-S', estado: 'ARRIBADO' };
+    const running = await startServices(new Map([[viaje.id, viaje]]));
+    services.api = running.api;
+
+    await fetch(`${running.url}/api/viajes/V-SIN/cancelacion-cliente`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ motivo: 'x' }),
+    });
+
+    expect(running.events.messages[0]).toMatchObject({ payload: { tarifa: null, tipoVehiculo: null, estadoAnterior: 'ARRIBADO' } });
+  });
+
   it('rechaza cancelar un viaje ya cancelado', async () => {
     const viaje = { id: 'V-201', clienteId: 'C-11', conductorId: 'D-11', estado: 'CANCELADO' };
     const running = await startServices(new Map([[viaje.id, viaje]]));
