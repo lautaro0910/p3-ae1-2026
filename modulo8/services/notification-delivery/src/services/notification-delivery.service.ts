@@ -21,6 +21,11 @@ const CANONICAL_TITLES: Record<DeliveryEventType, string> = {
   TRIP_COMPLETED: 'Viaje finalizado',
   DRIVER_DOCUMENT_REGISTERED: 'Documento registrado',
   PASSWORD_RECOVERY: 'Recuperación de contraseña',
+  PAYMENT_APPROVED: 'Pago aprobado',
+  PAYMENT_REJECTED: 'Pago rechazado',
+  PAYMENT_RECEIVED: 'Pago recibido',
+  TRANSFER_PENDING: 'Pagá por transferencia',
+  TRANSFER_INCOMING: 'Pago por transferencia',
 };
 
 export const CONSUMER_ID = 'm8.delivery.notification-requested';

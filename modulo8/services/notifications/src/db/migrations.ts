@@ -211,6 +211,23 @@ const migrations = [
          ON notifications.notifications (recipient_id, created_at DESC, notification_id DESC)`,
     ],
   },
+  {
+    version: 9,
+    name: "support_payment_notifications",
+    statements: [
+      `ALTER TABLE notifications.notifications
+         DROP CONSTRAINT IF EXISTS notifications_event_type_check`,
+      `ALTER TABLE notifications.notifications
+         ADD CONSTRAINT notifications_event_type_check
+         CHECK (event_type IN (
+           'TripRequested', 'TripAssigned', 'DriverArrived',
+           'TripStarted', 'TripCancelled', 'TripCompleted',
+           'DriverDocumentRegistered',
+           'PaymentApproved', 'PaymentRejected', 'PaymentReceived',
+           'TransferPending', 'TransferIncoming'
+         ))`,
+    ],
+  },
 ] as const;
 
 export async function runMigrations(pool: Pool): Promise<void> {

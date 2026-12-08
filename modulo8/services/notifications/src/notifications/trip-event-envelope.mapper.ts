@@ -13,6 +13,11 @@ const amqpToInternalEventType: Record<AmqpTripEventType, TripNotificationEventTy
   TripStarted: "TripStarted",
   TripCancelled: "TripCancelled",
   TripCompleted: "TripCompleted",
+  PaymentApproved: "PaymentApproved",
+  PaymentRejected: "PaymentRejected",
+  PaymentReceived: "PaymentReceived",
+  TransferPending: "TransferPending",
+  TransferIncoming: "TransferIncoming",
 };
 
 const isoDateTimePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -170,11 +175,21 @@ export function mapTripEventEnvelope(
 
   let tripId: string | undefined;
   let recipientId: number | undefined;
+  let amount: number | undefined;
   if (!isRecord(value.data)) {
     details.push({ field: "data", reason: "Debe ser un objeto." });
   } else {
     tripId = stringField(value.data, "tripId", details, "data.tripId");
     recipientId = numberField(value.data, "recipientId", details, "data.recipientId");
+    // Monto opcional (notificaciones de pago). Si viene, tiene que ser un número válido.
+    if (value.data["amount"] !== undefined) {
+      const raw = value.data["amount"];
+      if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) {
+        details.push({ field: "data.amount", reason: "Debe ser un numero mayor o igual a 0." });
+      } else {
+        amount = raw;
+      }
+    }
   }
 
   if (tripId !== undefined && correlationId !== undefined && correlationId !== tripId) {
@@ -202,6 +217,7 @@ export function mapTripEventEnvelope(
       recipientId,
       correlationId,
       occurredAt,
+      ...(amount !== undefined ? { amount } : {}),
     },
   };
 }

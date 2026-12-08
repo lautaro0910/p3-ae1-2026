@@ -143,7 +143,24 @@ servicio de push del navegador (FCM en Chrome y Edge, Mozilla Push en Firefox).
 3. **Enviar aviso de prueba** muestra una notificación del sistema.
 
 Desde ahí, los avisos de los viajes de ese usuario (conductor asignado, llegada,
-inicio, finalización, cancelación) llegan como notificaciones del navegador.
+inicio, finalización, cancelación y pagos) llegan como notificaciones del navegador.
+
+Avisos de pago (los publica M6 en `mobility.events`, uno por destinatario):
+
+| Routing key | Para | Cuándo |
+| --- | --- | --- |
+| `payment.approved` | Pasajero | Mercado Pago aprobó la tarjeta |
+| `payment.received` | Conductor | Mercado Pago aprobó la tarjeta |
+| `payment.rejected` | Pasajero | Mercado Pago rechazó la tarjeta (el viaje sigue en curso) |
+| `payment.transfer_pending` | Pasajero | Eligió transferencia: tiene que transferir |
+| `payment.transfer_incoming` | Conductor | El pasajero eligió transferencia |
+
+Si no llega ningún aviso, revisar en este orden: que `M8_VAPID_PUBLIC_KEY` y
+`M8_VAPID_PRIVATE_KEY` estén configuradas (en `.env.example` vienen comentadas),
+que el sitio se abra por `https://` o `localhost` (el navegador no permite Web
+Push en `http://` con una IP de la red), y que cada usuario haya tocado
+**Activar avisos** en ese navegador. Sin push, los avisos igual aparecen en
+**Tu cuenta → Avisos del viaje**.
 Un usuario sin navegador suscripto queda con la entrega `FAILED_NO_DEVICE_TOKEN`.
 
 M8 guarda junto a la suscripción el rol verificado por M1. Un conductor

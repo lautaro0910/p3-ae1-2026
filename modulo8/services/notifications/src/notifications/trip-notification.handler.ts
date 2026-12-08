@@ -18,7 +18,8 @@ export function handleTripNotificationEvent(
   }
 
   const { messageId, eventType, recipientId, correlationId, occurredAt } = validation.data;
-  const { title, message } = getTripNotificationContent(eventType);
+  const amount = "amount" in validation.data ? validation.data.amount : undefined;
+  const { title, message } = getTripNotificationContent(eventType, amount);
   const tripId = eventType === "TripRequested" ? null : validation.data.tripId;
   const rideRequestId = eventType === "TripRequested" ? validation.data.rideRequestId : null;
 

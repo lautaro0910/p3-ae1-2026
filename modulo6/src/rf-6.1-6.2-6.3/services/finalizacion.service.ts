@@ -33,6 +33,14 @@ export class ErrorServicioFinalizacion extends Error {
     }
 }
 
+/** Mercado Pago rechazó la tarjeta. Se avisa al pasajero (el viaje no se finaliza). */
+export class ErrorTarjetaRechazada extends ErrorServicioFinalizacion {
+    constructor(readonly monto: number) {
+        super('La tarjeta fue rechazada. Podés elegir efectivo o transferencia.', 402);
+        this.name = 'ErrorTarjetaRechazada';
+    }
+}
+
 interface RespuestaExterna {
     status: number;
     body: Record<string, unknown>;
@@ -194,7 +202,7 @@ async function procesarPago(
         throw new ErrorServicioFinalizacion('El pago con tarjeta sigue en verificación. Esperá la confirmación de Mercado Pago.', 402);
     }
     if (autorizacion.status === 402) {
-        throw new ErrorServicioFinalizacion('La tarjeta fue rechazada. Podés elegir efectivo o transferencia.', 402);
+        throw new ErrorTarjetaRechazada(total);
     }
     pago = leerPago(autorizacion.body, 'autorizar el pago');
     if (pago.estado !== 'autorizado') {

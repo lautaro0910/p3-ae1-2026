@@ -11,11 +11,12 @@ import { publicarEvento } from '../services/rabbitmq.service.js';
 import {
     ejecutarServiciosFinalizacion,
     ErrorServicioFinalizacion,
+    ErrorTarjetaRechazada,
     type CoordenadasFinalizacion,
     type DatosFinalizacion,
     type DatosPagoTarjeta,
 } from '../services/finalizacion.service.js';
-import { despacharEventosPendientes } from '../services/eventos-viaje.service.js';
+import { despacharEventosPendientes, eventoAvisoPago, idUsuarioM1 } from '../services/eventos-viaje.service.js';
 import { logger } from '../../observabilidad/logger.js';
 import { consultasHistorial, duracionFinalizacion, finalizaciones } from '../../observabilidad/metricas.js';
 
@@ -452,6 +453,10 @@ export const finalizarViaje = async (req: Request, res: Response): Promise<any> 
             registrar('destino_pendiente');
             return res.status(409).json({ error: error.message });
         }
+        if (error instanceof ErrorTarjetaRechazada) {
+            // El viaje sigue EN_CURSO; se avisa al pasajero para que elija otro medio.
+            await avisarTarjetaRechazada(id, error.monto);
+        }
         if (error instanceof ErrorServicioFinalizacion) {
             registrar(error.status === 402 ? 'pago_rechazado' : 'error_dependencia', { causa: error.message });
             return res.status(error.status).json({ error: error.message });
@@ -465,6 +470,21 @@ export const finalizarViaje = async (req: Request, res: Response): Promise<any> 
         return res.status(503).json({ error: 'No se pudo finalizar el viaje' });
     }
 };
+
+// Aviso "Pago rechazado" al pasajero. Se publica directo (no por el outbox) porque el viaje no se
+// finalizó y la transacción se deshizo. Si RabbitMQ falla, sólo se pierde el aviso: el pasajero
+// igual ve el rechazo en la pantalla de pago.
+async function avisarTarjetaRechazada(viajeId: string, monto: number): Promise<void> {
+    try {
+        const viaje = await viajeRepo.buscarPorId(viajeId);
+        const recipientId = viaje ? idUsuarioM1(viaje.clientUserId, viaje.clienteId) : undefined;
+        if (recipientId === undefined) return;
+        const evento = eventoAvisoPago('PaymentRejected', { viajeId, recipientId, monto, occurredAt: new Date() });
+        await publicarEvento(evento.exchange, evento.routingKey, evento.payload, 'topic');
+    } catch (err) {
+        logger.warn({ err, viajeId }, 'No se pudo publicar el aviso de tarjeta rechazada');
+    }
+}
 
 export const obtenerHistorialTransiciones = async (req: Request, res: Response): Promise<any> => {
     const { id } = req.params;

@@ -35,6 +35,9 @@ export interface DatosViajeFinalizado {
     finalizadoAt: Date;
     total: number;
     paymentId: string;
+    /** Medio de pago y su estado al finalizar: definen qué avisos de pago recibe cada uno. */
+    metodoPago?: 'efectivo' | 'tarjeta' | 'transferencia';
+    estadoPago?: string;
 }
 
 export interface DatosViajeCancelado {
@@ -149,6 +152,9 @@ export function eventosViajeFinalizado(datos: DatosViajeFinalizado): EventoSalid
         });
     }
 
+    // M8 (notificaciones de pago): un aviso por destinatario.
+    eventos.push(...eventosPago(datos));
+
     // M4 (disponibilidad): libera al conductor
     const paraM4 = eventoTripEvents('viaje.finalizado', {
         viajeId: datos.viajeId,
@@ -159,6 +165,60 @@ export function eventosViajeFinalizado(datos: DatosViajeFinalizado): EventoSalid
     if (paraM4) eventos.push(paraM4);
 
     return eventos;
+}
+
+type TipoAvisoPago = 'PaymentApproved' | 'PaymentRejected' | 'PaymentReceived' | 'TransferPending' | 'TransferIncoming';
+
+const ROUTING_AVISO_PAGO: Record<TipoAvisoPago, string> = {
+    PaymentApproved: 'payment.approved',
+    PaymentRejected: 'payment.rejected',
+    PaymentReceived: 'payment.received',
+    TransferPending: 'payment.transfer_pending',
+    TransferIncoming: 'payment.transfer_incoming',
+};
+
+/** Aviso de pago para M8 (mobility.events), con el mismo sobre que TripCompleted. */
+export function eventoAvisoPago(
+    tipo: TipoAvisoPago,
+    datos: { viajeId: string; recipientId: number; monto: number; occurredAt: Date },
+): EventoSalida {
+    const messageId = randomUUID();
+    return {
+        messageId,
+        exchange: EXCHANGE_M8,
+        routingKey: ROUTING_AVISO_PAGO[tipo],
+        payload: {
+            messageId,
+            eventType: tipo,
+            version: 1,
+            occurredAt: datos.occurredAt.toISOString(),
+            correlationId: datos.viajeId,
+            producer: PRODUCER,
+            data: { tripId: datos.viajeId, recipientId: datos.recipientId, amount: datos.monto },
+        },
+    };
+}
+
+/**
+ * Avisos de pago al finalizar el viaje:
+ * - Tarjeta aprobada por Mercado Pago: "Pago aprobado" al pasajero y "Pago recibido" al conductor.
+ * - Transferencia: "Pagá por transferencia" al pasajero y "Pago por transferencia" al conductor.
+ * - Efectivo: ninguno (se cobra en mano; alcanza con "Viaje finalizado").
+ * El rechazo de la tarjeta se avisa aparte, porque en ese caso el viaje no se finaliza.
+ */
+export function eventosPago(datos: DatosViajeFinalizado): EventoSalida[] {
+    let tipos: [TipoAvisoPago, TipoAvisoPago] | undefined;
+    if (datos.metodoPago === 'tarjeta' && datos.estadoPago === 'autorizado') tipos = ['PaymentApproved', 'PaymentReceived'];
+    if (datos.metodoPago === 'transferencia') tipos = ['TransferPending', 'TransferIncoming'];
+    if (!tipos) return [];
+
+    const pasajero = idUsuarioM1(datos.clientUserId, datos.clienteId);
+    const conductor = datos.conductorId ? idUsuarioM1(datos.driverUserId, datos.conductorId) : undefined;
+    const base = { viajeId: datos.viajeId, monto: datos.total, occurredAt: datos.finalizadoAt };
+    return [
+        ...(pasajero !== undefined ? [eventoAvisoPago(tipos[0], { ...base, recipientId: pasajero })] : []),
+        ...(conductor !== undefined ? [eventoAvisoPago(tipos[1], { ...base, recipientId: conductor })] : []),
+    ];
 }
 
 /**

@@ -13,6 +13,7 @@ const normalizedEventProperties = [
   "recipientId",
   "correlationId",
   "occurredAt",
+  "amount",
 ] as const;
 
 const isoDateTimePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -106,6 +107,15 @@ export function validateNormalizedTripNotificationEvent(
     correlationId = value.correlationId;
   }
 
+  let amount: number | undefined;
+  if (value.amount !== undefined) {
+    if (eventType === "TripRequested" || typeof value.amount !== "number" || !Number.isFinite(value.amount) || value.amount < 0) {
+      details.push({ field: "amount", reason: "Debe ser un numero mayor o igual a 0 (solo para eventos de viaje)." });
+    } else {
+      amount = value.amount;
+    }
+  }
+
   if (typeof value.occurredAt !== "string" || !isValidIsoDateTime(value.occurredAt)) {
     details.push({ field: "occurredAt", reason: "Debe ser una fecha ISO 8601 valida." });
   } else {
@@ -147,6 +157,9 @@ export function validateNormalizedTripNotificationEvent(
 
   return {
     valid: true,
-    data: { messageId, eventType, tripId, recipientId, correlationId, occurredAt },
+    data: {
+      messageId, eventType, tripId, recipientId, correlationId, occurredAt,
+      ...(amount !== undefined ? { amount } : {}),
+    },
   };
 }

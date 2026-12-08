@@ -689,6 +689,8 @@ export async function finalizarSiEnCurso(
             finalizadoAt: finalizacion.horaFin,
             total: finalizacion.total,
             paymentId: finalizacion.paymentId,
+            metodoPago: finalizacion.metodoPago,
+            estadoPago: finalizacion.estadoPago,
         }));
         await client.query('COMMIT');
         return { kind: 'completed', viaje: completado, finalizacion, repetida: false };

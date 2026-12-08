@@ -62,6 +62,11 @@ describe("RF8.1 AE2 - evento normalizado de notificacion", () => {
       TRIP_STARTED: "TripStarted",
       TRIP_CANCELLED: "TripCancelled",
       TRIP_COMPLETED: "TripCompleted",
+      PAYMENT_APPROVED: "PaymentApproved",
+      PAYMENT_REJECTED: "PaymentRejected",
+      PAYMENT_RECEIVED: "PaymentReceived",
+      TRANSFER_PENDING: "TransferPending",
+      TRANSFER_INCOMING: "TransferIncoming",
     });
   });
 
@@ -73,6 +78,11 @@ describe("RF8.1 AE2 - evento normalizado de notificacion", () => {
       TripStarted: "TRIP_STARTED",
       TripCancelled: "TRIP_CANCELLED",
       TripCompleted: "TRIP_COMPLETED",
+      PaymentApproved: "PAYMENT_APPROVED",
+      PaymentRejected: "PAYMENT_REJECTED",
+      PaymentReceived: "PAYMENT_RECEIVED",
+      TransferPending: "TRANSFER_PENDING",
+      TransferIncoming: "TRANSFER_INCOMING",
     });
   });
 

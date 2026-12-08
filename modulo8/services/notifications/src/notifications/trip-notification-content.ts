@@ -30,10 +30,51 @@ const contentByEventType: Record<TripNotificationEventType, TripNotificationCont
     title: "Viaje finalizado",
     message: "Tu viaje ha finalizado.",
   },
+  // Pagos: el texto con monto se arma en getTripNotificationContent; este es el texto sin monto.
+  PaymentApproved: {
+    title: "Pago aprobado",
+    message: "Mercado Pago aprobó el pago con tu tarjeta.",
+  },
+  PaymentRejected: {
+    title: "Pago rechazado",
+    message: "Mercado Pago no aceptó tu tarjeta. Podés pagar en efectivo o por transferencia.",
+  },
+  PaymentReceived: {
+    title: "Pago recibido",
+    message: "El pasajero pagó el viaje con tarjeta.",
+  },
+  TransferPending: {
+    title: "Pagá por transferencia",
+    message: "Transferile el importe del viaje al conductor para completar el pago.",
+  },
+  TransferIncoming: {
+    title: "Pago por transferencia",
+    message: "El pasajero te va a transferir el importe del viaje.",
+  },
+};
+
+const formatoPesos = new Intl.NumberFormat("es-AR", {
+  style: "currency",
+  currency: "ARS",
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2,
+});
+
+// Textos de pago con el importe ya formateado (por ejemplo "$ 2.400").
+const paymentMessageWithAmount: Partial<Record<TripNotificationEventType, (monto: string) => string>> = {
+  PaymentApproved: (monto) => `Mercado Pago aprobó el pago de ${monto} con tu tarjeta.`,
+  PaymentRejected: (monto) => `Mercado Pago no aceptó tu tarjeta para el pago de ${monto}. Podés pagar en efectivo o por transferencia.`,
+  PaymentReceived: (monto) => `El pasajero pagó ${monto} con tarjeta.`,
+  TransferPending: (monto) => `Transferile ${monto} al conductor para completar el pago del viaje.`,
+  TransferIncoming: (monto) => `El pasajero te va a transferir ${monto} por el viaje.`,
 };
 
 export function getTripNotificationContent(
   eventType: TripNotificationEventType,
+  amount?: number,
 ): TripNotificationContent {
-  return contentByEventType[eventType];
+  const content = contentByEventType[eventType];
+  const withAmount = paymentMessageWithAmount[eventType];
+  if (amount === undefined || withAmount === undefined) return content;
+  return { title: content.title, message: withAmount(formatoPesos.format(amount)) };
 }

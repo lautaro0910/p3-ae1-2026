@@ -5,6 +5,12 @@ export const EVENT_TYPES = [ // los eventos que puede recibir la notificacion
   "TRIP_STARTED",
   "TRIP_CANCELLED",
   "TRIP_COMPLETED",
+  // Pagos (los publica M6 al finalizar el viaje o cuando Mercado Pago rechaza la tarjeta).
+  "PAYMENT_APPROVED",
+  "PAYMENT_REJECTED",
+  "PAYMENT_RECEIVED",
+  "TRANSFER_PENDING",
+  "TRANSFER_INCOMING",
 ] as const;
 
 export type EventType = (typeof EVENT_TYPES)[number];
@@ -16,6 +22,14 @@ export const TRIP_NOTIFICATION_EVENT_TYPES = [
   "TripStarted",
   "TripCancelled",
   "TripCompleted",
+  // Pasajero: pago con tarjeta aprobado o rechazado por Mercado Pago.
+  "PaymentApproved",
+  "PaymentRejected",
+  // Conductor: el pasajero pagó con tarjeta.
+  "PaymentReceived",
+  // Transferencia: el pasajero tiene que transferir / el conductor va a recibirla.
+  "TransferPending",
+  "TransferIncoming",
 ] as const;
 
 export type TripNotificationEventType = (typeof TRIP_NOTIFICATION_EVENT_TYPES)[number];
@@ -43,6 +57,11 @@ export const HTTP_EVENT_TYPE_TO_TRIP_NOTIFICATION_EVENT_TYPE: Record<
   TRIP_STARTED: "TripStarted",
   TRIP_CANCELLED: "TripCancelled",
   TRIP_COMPLETED: "TripCompleted",
+  PAYMENT_APPROVED: "PaymentApproved",
+  PAYMENT_REJECTED: "PaymentRejected",
+  PAYMENT_RECEIVED: "PaymentReceived",
+  TRANSFER_PENDING: "TransferPending",
+  TRANSFER_INCOMING: "TransferIncoming",
 };
 
 export const TRIP_NOTIFICATION_EVENT_TYPE_TO_EVENT_TYPE: Record<
@@ -55,6 +74,11 @@ export const TRIP_NOTIFICATION_EVENT_TYPE_TO_EVENT_TYPE: Record<
   TripStarted: "TRIP_STARTED",
   TripCancelled: "TRIP_CANCELLED",
   TripCompleted: "TRIP_COMPLETED",
+  PaymentApproved: "PAYMENT_APPROVED",
+  PaymentRejected: "PAYMENT_REJECTED",
+  PaymentReceived: "PAYMENT_RECEIVED",
+  TransferPending: "TRANSFER_PENDING",
+  TransferIncoming: "TRANSFER_INCOMING",
 };
 
 export const NOTIFICATION_CHANNELS = ["PUSH"] as const; // los canales por los que se puede enviar la notificacion
@@ -105,6 +129,8 @@ export interface NormalizedTripLifecycleNotificationEvent {
   recipientId: number;
   correlationId: string;
   occurredAt: string;
+  // Monto del pago, para mostrarlo en las notificaciones de pago (opcional).
+  amount?: number;
 }
 
 export type NormalizedTripNotificationEvent =
@@ -147,6 +173,11 @@ export const TRIP_EVENT_TYPE_MAP = {
   TripStarted: "TRIP_STARTED",
   TripCancelled: "TRIP_CANCELLED",
   TripCompleted: "TRIP_COMPLETED",
+  PaymentApproved: "PAYMENT_APPROVED",
+  PaymentRejected: "PAYMENT_REJECTED",
+  PaymentReceived: "PAYMENT_RECEIVED",
+  TransferPending: "TRANSFER_PENDING",
+  TransferIncoming: "TRANSFER_INCOMING",
 } as const;
 
 export type AmqpTripEventType = keyof typeof TRIP_EVENT_TYPE_MAP;
@@ -154,6 +185,7 @@ export type AmqpTripEventType = keyof typeof TRIP_EVENT_TYPE_MAP;
 export interface TripEventData {
   tripId?: string;
   recipientId?: number;
+  amount?: number;
   rideRequestId?: string;
   clientUserId?: number;
   details?: Record<string, unknown>;

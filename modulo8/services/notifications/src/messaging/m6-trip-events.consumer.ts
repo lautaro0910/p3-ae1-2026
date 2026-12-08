@@ -22,6 +22,13 @@ export const M6_TRIP_EVENT_KEYS = {
   // RF-8.1 cancelacion despues de la asignacion: M6 publica TripCancelled con el
   // mismo sobre, un mensaje por destinatario (cliente y conductor).
   "trip.cancelled": "TripCancelled",
+  // Pagos: M6 los publica al finalizar (tarjeta aprobada, transferencia) o cuando Mercado Pago
+  // rechaza la tarjeta. Uno por destinatario (pasajero o conductor).
+  "payment.approved": "PaymentApproved",
+  "payment.rejected": "PaymentRejected",
+  "payment.received": "PaymentReceived",
+  "payment.transfer_pending": "TransferPending",
+  "payment.transfer_incoming": "TransferIncoming",
 } as const;
 
 // DriverArrived y TripStarted salen con producer "m6"; TripCompleted sale del
@@ -93,6 +100,9 @@ export class M6TripEventsConsumer {
     await channel.bindQueue(M6_TRIP_EVENTS_QUEUE, M6_TRIP_EVENTS_EXCHANGE, "trip.started");
     await channel.bindQueue(M6_TRIP_EVENTS_QUEUE, M6_TRIP_EVENTS_EXCHANGE, "trip.completed");
     await channel.bindQueue(M6_TRIP_EVENTS_QUEUE, M6_TRIP_EVENTS_EXCHANGE, "trip.cancelled");
+    for (const routingKey of Object.keys(M6_TRIP_EVENT_KEYS).filter((key) => key.startsWith("payment."))) {
+      await channel.bindQueue(M6_TRIP_EVENTS_QUEUE, M6_TRIP_EVENTS_EXCHANGE, routingKey);
+    }
 
     const consumer = new EventConsumer({
       consumerId: M6_TRIP_EVENTS_QUEUE,
