@@ -202,10 +202,11 @@ async function ejecutarDemoViajeFinalizado(input = {}, opciones = {}) {
     undefined,
     clienteAuth
   );
-  const token = arribo.qr?.token || arribo.viaje?.codigoVerificacion;
-  if (!token) {
+  // El viaje se inicia con el PIN de 3 dígitos que M8 genera al registrar el arribo.
+  const pin = arribo.pin?.codigo;
+  if (!pin) {
     const err = new Error(
-      "M6 no devolvió token QR en arribo (¿M8 disponible?). Sin QR no se puede iniciar el viaje."
+      "M6 no devolvió el PIN en el arribo (¿M8 disponible?). Sin PIN no se puede iniciar el viaje."
     );
     err.status = 502;
     err.paso = "arribo";
@@ -218,7 +219,7 @@ async function ejecutarDemoViajeFinalizado(input = {}, opciones = {}) {
     "POST",
     `/api/viajes/${encodeURIComponent(viajeId)}/iniciar`,
     {
-      codigoVerificacion: token
+      pin
     },
     authorization
   );

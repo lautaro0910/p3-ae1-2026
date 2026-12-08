@@ -107,10 +107,10 @@ test('M5 asigna el viaje a M6, M3 habilita al conductor y M4 procesa inicio y fi
   const arrival = await request(`${m6}/api/viajes/${trip.id}/arribo`, 200, {
     method: 'PUT', body: {},
   });
-  assert.ok(arrival.qr?.token, 'M8 debe emitir un token QR para el viaje');
+  assert.match(arrival.pin?.codigo ?? '', /^[0-9]{3}$/, 'M8 debe emitir un PIN de 3 dígitos para el viaje');
   await request(locationUrl, 200, { method: 'PUT', token: driver.token, body: location });
   await request(`${m6}/api/viajes/${trip.id}/iniciar`, 200, {
-    method: 'POST', body: { codigoVerificacion: arrival.qr.token },
+    method: 'POST', body: { pin: arrival.pin.codigo },
   });
   await waitForAvailability(driver.usuario.id, false);
 

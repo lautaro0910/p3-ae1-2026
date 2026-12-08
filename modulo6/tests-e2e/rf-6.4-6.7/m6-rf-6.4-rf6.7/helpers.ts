@@ -40,14 +40,14 @@ export async function crearViaje(input: {
     if (!arribo.ok) {
       throw new Error(`No se pudo registrar el arribo: ${arribo.status} ${await arribo.text()}`);
     }
-    const datosArribo = await arribo.json() as { qr?: { token?: string } };
-    const token = datosArribo.qr?.token;
-    if (!token) throw new Error('RF-6 registró el arribo pero no devolvió el token QR');
+    const datosArribo = await arribo.json() as { pin?: { codigo?: string } };
+    const pin = datosArribo.pin?.codigo;
+    if (!pin) throw new Error('RF-6 registró el arribo pero no devolvió el PIN');
 
     const inicio = await fetch(`${rf6ApiUrl}/api/viajes/${viaje.id}/iniciar`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ codigoVerificacion: token }),
+      body: JSON.stringify({ pin }),
     });
     if (!inicio.ok) {
       throw new Error(`No se pudo iniciar el viaje: ${inicio.status} ${await inicio.text()}`);

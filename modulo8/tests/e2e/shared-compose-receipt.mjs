@@ -154,8 +154,8 @@ const assigned = await request(m6, `/api/viajes/${tripId}/asignar`, {
 assert.equal(assigned.status, 200, `M6 asignar: ${show(assigned)}`);
 const arrived = await request(m6, `/api/viajes/${tripId}/arribo`, { method: 'PUT', token: customer.token, body: {} });
 assert.equal(arrived.status, 200, `M6 arribo: ${show(arrived)}`);
-assert.ok(arrived.data.qr?.token, 'M6 debe recibir el QR generado por M8');
-const started = await request(m6, `/api/viajes/${tripId}/iniciar`, { method: 'POST', token: driver.token, body: { token: arrived.data.qr.token } });
+assert.match(arrived.data.pin?.codigo ?? '', /^[0-9]{3}$/, 'M6 debe recibir el PIN generado por M8');
+const started = await request(m6, `/api/viajes/${tripId}/iniciar`, { method: 'POST', token: driver.token, body: { pin: arrived.data.pin.codigo } });
 assert.equal(started.status, 200, `M6 iniciar: ${show(started)}`);
 
 const destinationPath = '/api/viajes/' + tripId + '/destino';
