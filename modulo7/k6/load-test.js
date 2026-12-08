@@ -33,7 +33,7 @@ export const options = {
 
 const BASE_URL      = __ENV.BASE_URL    || "http://localhost:17000";
 const RABBIT_API    = __ENV.RABBIT_API  || "http://localhost:17002";
-const RABBIT_AUTH   = __ENV.RABBIT_AUTH || "Basic " + encoding.b64encode("guest:guest");
+const RABBIT_AUTH   = __ENV.RABBIT_AUTH || "Basic " + encoding.b64encode("m9:m9-local");
 const MP_PUBLIC_KEY = __ENV.MP_PUBLIC_KEY || "TEST-bc8db768-1690-493a-9cfb-408e8646c0d1";
 const API_KEY       = __ENV.API_KEY       || "m7-123";
 const HEADERS_JSON    = { "Content-Type": "application/json" };

@@ -1,6 +1,6 @@
 services:
   m7-api:
-    image: aylen0/m7-tarifas-ae2:latest
+    image: lautaro0910/m7-tarifas:recuperatorio
     ports:
       - "17000:3000"
     env_file:
@@ -23,6 +23,10 @@ services:
 
   rabbitmq:
     image: rabbitmq:3-management
+    # Crea el usuario con el que se conecta M7 (RABBITMQ_URL de arriba).
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-m9}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-m9-local}
     ports:
       - "17001:5672"
       - "17002:15672"
@@ -41,6 +45,32 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    networks:
+      - reservas-network
+
+  # Grafana Alloy: lee las métricas de M7 y los logs de los contenedores y los manda a Grafana Cloud.
+  # Sólo arranca con el perfil "grafana":  docker compose --profile grafana up -d --build
+  alloy:
+    image: grafana/alloy:v1.22.0
+    profiles: ["grafana"]
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --server.http.listen-addr=0.0.0.0:12345
+    volumes:
+      - ./alloy-config.alloy:/etc/alloy/config.alloy:ro
+      # Para leer los logs de los contenedores.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      GRAFANA_PROM_URL: ${GRAFANA_PROM_URL:-}
+      GRAFANA_PROM_USER: ${GRAFANA_PROM_USER:-}
+      GRAFANA_LOKI_URL: ${GRAFANA_LOKI_URL:-}
+      GRAFANA_LOKI_USER: ${GRAFANA_LOKI_USER:-}
+      GRAFANA_CLOUD_TOKEN: ${GRAFANA_CLOUD_TOKEN:-}
+    ports:
+      - "12345:12345"
+    depends_on:
+      - m7-api
     networks:
       - reservas-network
 
