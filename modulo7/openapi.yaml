@@ -92,6 +92,9 @@ paths:
         RF-7.1. Devuelve el precio estimado del viaje antes de confirmarlo.
         La fórmula es: (500 + distanciaKm × 250 + tiempoEstimadoMin × 50) × multiplicadorVehiculo.
         Multiplicadores: auto=1.0, moto=0.7.
+        La estimación se guarda en Redis durante 30 minutos (TARIFA_ESTIMACION_TTL_SEGUNDOS)
+        con su estimacionId, para que M6 fije ese mismo precio al viaje y lo cobre al finalizar.
+        Si Redis no está disponible, la estimación se devuelve igual pero sin vigenteHasta.
       requestBody:
         required: true
         content:
@@ -126,7 +129,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  estimacionId: { type: string, example: "est_1234567890" }
+                  estimacionId: { type: string, example: "est_3f1c2a9e-5b7d-4e21-9a0c-1d2e3f4a5b6c" }
                   distanciaKm: { type: number, example: 3.5 }
                   tiempoEstimadoMin: { type: number, example: 12 }
                   vehicleType: { type: string, example: "auto" }
@@ -140,12 +143,37 @@ paths:
                       costoTiempo: { type: number, example: 600 }
                       multiplicadorVehiculo: { type: number, example: 1.0 }
                   calculadoEn: { type: string, format: date-time }
+                  vigenteHasta:
+                    type: string
+                    format: date-time
+                    description: Hasta cuándo se puede recuperar con GET /tarifa/estimacion/{id}. Ausente si no se pudo guardar.
         '400':
           description: Datos inválidos (distanciaKm, tiempoEstimadoMin o vehicleType incorrectos)
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+
+  /tarifa/estimacion/{id}:
+    get:
+      summary: Recupera una estimación guardada
+      description: >
+        RF-7.1. Devuelve la estimación tal como se le mostró al pasajero, mientras siga en Redis
+        (30 minutos desde que se calculó). M6 la usa al crear el viaje para fijar el precio.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^est_[0-9a-f-]{36}$' }
+      responses:
+        '200':
+          description: Estimación guardada (mismo cuerpo que devolvió el POST).
+        '400':
+          description: El id no tiene el formato de una estimación.
+        '404':
+          description: La estimación no existe o ya venció (code ESTIMACION_NO_ENCONTRADA).
+        '503':
+          description: Redis no disponible (code ESTIMACIONES_NO_DISPONIBLES); incluye Retry-After.
 
   /cancelacion/cargo:
     post:

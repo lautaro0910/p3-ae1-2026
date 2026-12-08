@@ -491,8 +491,9 @@ paths:
       summary: Finalizar un viaje con pago autorizado en M7
       description: |
         Requiere estado EN_CURSO. Registra el tiempo real del viaje (desde la transición a EN_CURSO
-        hasta `horaFin`), la distancia estimada por M4 entre origen y destino y la tarifa calculada por M7
-        con esos valores. Consulta el pago mediante GET /metodo-pago/{viajeId} en M7 (`x-api-key`).
+        hasta `horaFin`) y la distancia estimada por M4 entre origen y destino. El total es la tarifa
+        fija del viaje (RF-7.1: la estimación que vio el pasajero, guardada en M7/Redis y fijada al
+        crear el viaje). Sólo si el viaje no tiene tarifa fija, se recalcula con M7 usando esos valores. Consulta el pago mediante GET /metodo-pago/{viajeId} en M7 (`x-api-key`).
         Requiere un pago autorizado para el medio elegido antes de completar y publicar trip.completed.
         M7 gestiona el registro y la autorización del pago.
 
@@ -747,6 +748,14 @@ components:
           type: string
           enum: [SOLICITADO, solicitado]
           description: Opcional en la fachada; solo admite el estado inicial SOLICITADO.
+        estimacionTarifaId:
+          type: string
+          pattern: '^est_[0-9a-f-]{36}$'
+          description: |
+            RF-7.1. Id de la estimación de tarifa que vio el pasajero (M7 la guarda en Redis 30 minutos).
+            M6 la lee de M7 y fija ese precio en el viaje: es lo que se cobra al finalizar. Si venció o
+            M7 no responde, el viaje se crea igual y la tarifa se recalcula al finalizar.
+          example: est_3f1c2a9e-5b7d-4e21-9a0c-1d2e3f4a5b6c
     ViajeResponse:
       type: object
       required: [id, clienteId, estado, origen, destino, fechaCreacion]

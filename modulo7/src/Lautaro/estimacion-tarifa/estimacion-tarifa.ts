@@ -1,5 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { Router, Request, Response } from "express";
 import { estimacionesTarifaTotal } from "../../infraestructura/metricas";
+import {
+  estimacionesStore,
+  EstimacionesNoDisponiblesError,
+  ttlEstimacionSegundos,
+  type EstimacionesStore,
+} from "./estimacion-tarifa.store";
 
 export interface EstimacionTarifaRequest {
   origen: { lat: number; lng: number; direccion?: string };
@@ -23,6 +30,8 @@ export interface EstimacionTarifaResponse {
     multiplicadorVehiculo: number;
   };
   calculadoEn: string;
+  // Hasta cuándo se puede recuperar el valor con GET /tarifa/estimacion/:id.
+  vigenteHasta?: string;
 }
 
 const TARIFA_BASE = 500;
@@ -57,7 +66,9 @@ export function calcularEstimacionTarifa(
   const estimatedFare = Math.round(subtotal * multiplicador * 100) / 100;
 
   return {
-    estimacionId: `est_${Date.now()}`,
+    // UUID: antes era `est_${Date.now()}`, que se repetía si dos pedidos llegaban en el mismo
+    // milisegundo. Ahora el id identifica la estimación guardada en Redis.
+    estimacionId: `est_${randomUUID()}`,
     distanciaKm,
     tiempoEstimadoMin,
     vehicleType,
@@ -73,18 +84,64 @@ export function calcularEstimacionTarifa(
   };
 }
 
-export const estimarTarifaHandler = (req: Request, res: Response) => {
-  try {
-    const resultado = calcularEstimacionTarifa(req.body);
+// Formato de los ids que genera calcularEstimacionTarifa.
+const ESTIMACION_ID = /^est_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export function crearHandlersEstimacion(store: EstimacionesStore, ttlSegundos = ttlEstimacionSegundos()) {
+  // POST /tarifa/estimacion: calcula la tarifa y la guarda en Redis con TTL.
+  // Si Redis no está disponible, la estimación se devuelve igual (el pasajero ve el precio), pero
+  // sin vigenteHasta: M6 no podrá fijarla al viaje y cobrará recalculando.
+  const estimar = async (req: Request, res: Response) => {
+    let resultado: EstimacionTarifaResponse;
+    try {
+      resultado = calcularEstimacionTarifa(req.body);
+    } catch (error: any) {
+      return res.status(400).json({ error: error.message || "Error al calcular estimación" });
+    }
     estimacionesTarifaTotal.inc();
-    return res.status(200).json(resultado);
-  } catch (error: any) {
-    return res.status(400).json({ error: error.message || "Error al calcular estimación" });
-  }
-};
+
+    const vigenteHasta = new Date(Date.parse(resultado.calculadoEn) + ttlSegundos * 1000).toISOString();
+    try {
+      await store.guardar({ ...resultado, vigenteHasta }, ttlSegundos);
+      return res.status(200).json({ ...resultado, vigenteHasta });
+    } catch (error) {
+      console.warn("[estimacion-tarifa] no se pudo guardar en Redis:", (error as Error).message);
+      return res.status(200).json(resultado);
+    }
+  };
+
+  // GET /tarifa/estimacion/:id: devuelve la estimación tal como se le mostró al pasajero.
+  const obtener = async (req: Request, res: Response) => {
+    const id = String(req.params.id ?? "");
+    if (!ESTIMACION_ID.test(id)) {
+      return res.status(400).json({ error: "estimacionId inválido" });
+    }
+    try {
+      const estimacion = await store.buscar(id);
+      if (!estimacion) {
+        return res.status(404).json({ error: "La estimación no existe o ya venció", code: "ESTIMACION_NO_ENCONTRADA" });
+      }
+      return res.status(200).json(estimacion);
+    } catch (error) {
+      if (error instanceof EstimacionesNoDisponiblesError) {
+        res.setHeader("Retry-After", "5");
+        return res.status(503).json({ error: "Estimaciones no disponibles", code: "ESTIMACIONES_NO_DISPONIBLES" });
+      }
+      throw error;
+    }
+  };
+
+  return { estimar, obtener };
+}
+
+const handlers = crearHandlersEstimacion(estimacionesStore);
+export const estimarTarifaHandler = handlers.estimar;
+export const obtenerEstimacionHandler = handlers.obtener;
 
 const router = Router();
 router.post("/tarifa/estimacion", estimarTarifaHandler);
 router.post("/tarifas/estimacion", estimarTarifaHandler);
+router.get("/tarifa/estimacion/:id", obtenerEstimacionHandler);
+router.get("/tarifas/estimacion/:id", obtenerEstimacionHandler);
 
 export default router;

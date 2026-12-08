@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 import type { Viaje } from '../models/viaje.model.js';
 import { EstadoViaje } from '../models/viaje.model.js';
 import { generarPin, M8ApiError, PIN_PATTERN, validarPin, type GenerarPinResponse } from '../services/pin.service.js';
+import { obtenerTarifaFijada } from '../services/tarifa.service.js';
 import * as viajeRepo from '../repositories/viaje.repository.js';
 import { autorizarQr } from '../services/qr-identity.service.js';
 import { randomUUID } from 'node:crypto';
@@ -100,7 +101,7 @@ function viajeRespuestaLegacy(viaje: Viaje, completadoAt?: Date | null) {
 
 //en este archivo definimos los controladores del modulo de viajes, que implementan la lógica de negocio para cada endpoint definido en las rutas. Cada controlador recibe la solicitud HTTP, valida los datos, interactúa con los servicios y repositorios necesarios, y devuelve la respuesta HTTP correspondiente.
 export const solicitarViaje = async (req: Request, res: Response): Promise<any> => {
-    const { clienteId, clientUserId, rideRequestId, origen, destino } = req.body;
+    const { clienteId, clientUserId, rideRequestId, origen, destino, estimacionTarifaId } = req.body;
     const idempotencyKey = obtenerHeaderIdempotency(req) ?? req.body?.idempotencyKey ?? req.body?.idempotency_key;
 
     if (typeof clienteId !== 'string' || !clienteId.trim()) {
@@ -128,6 +129,13 @@ export const solicitarViaje = async (req: Request, res: Response): Promise<any> 
         }
     }
 
+    // RF-7.1: si M5 envía el id de la estimación que vio el pasajero, se lee de M7 (Redis) y ese
+    // precio queda fijo en el viaje. Si no se puede (venció o M7 no responde), el viaje se crea
+    // igual y al finalizar se recalcula como antes.
+    const tarifa = typeof estimacionTarifaId === 'string' && estimacionTarifaId.trim()
+        ? await obtenerTarifaFijada(estimacionTarifaId.trim())
+        : null;
+
     const id = randomUUID();
     const nuevoViaje: Viaje = {
         id,
@@ -142,6 +150,9 @@ export const solicitarViaje = async (req: Request, res: Response): Promise<any> 
         codigoVerificacion: null,
         qrCode: null,
         qrExpiresAt: null,
+        estimacionTarifaId: tarifa?.estimacionId ?? null,
+        tarifaFija: tarifa?.monto ?? null,
+        tarifaMoneda: tarifa?.moneda ?? null,
         fechaCreacion: new Date()
     };
 

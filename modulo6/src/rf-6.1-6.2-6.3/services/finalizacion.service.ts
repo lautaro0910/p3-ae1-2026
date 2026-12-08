@@ -247,21 +247,12 @@ export async function ejecutarServiciosFinalizacion(
         throw new ErrorServicioFinalizacion('M4 devolvió una estimación de distancia o ETA inválida', 502);
     }
 
-    const tarifa = (await requestJson({ dependencia: 'm7', operacion: 'estimar_tarifa' }, 'POST', `${m7}/tarifa/estimacion`, {
-        origen: {
-            lat: data.origen.latitude,
-            lng: data.origen.longitude,
-            direccion: data.origen.address ?? '',
-        },
-        destino: {
-            lat: data.destino.latitude,
-            lng: data.destino.longitude,
-            direccion: data.destino.address ?? '',
-        },
-        distanciaKm: estimacion.distanceKm,
-        tiempoEstimadoMin: tiempoMinutos,
-        vehicleType: data.tipoVehiculo,
-    })).body;
+    // RF-7.1: precio fijo. Si el viaje tiene la tarifa que vio el pasajero (fijada al crearlo desde
+    // la estimación guardada en M7/Redis), se cobra exactamente esa. Si no la tiene, se recalcula
+    // como antes con la distancia de M4 y el tiempo real, y queda registrado en el log.
+    const tarifa = viaje.tarifaFija !== null && viaje.tarifaFija !== undefined
+        ? { estimatedFare: viaje.tarifaFija, currency: viaje.tarifaMoneda ?? 'ARS' }
+        : await recalcularTarifa(viaje, m7, data, estimacion.distanceKm, tiempoMinutos);
     if (typeof tarifa.estimatedFare !== 'number' || !Number.isFinite(tarifa.estimatedFare) || tarifa.estimatedFare < 0) {
         throw new ErrorServicioFinalizacion('M7 devolvió una tarifa inválida', 502);
     }
@@ -288,4 +279,31 @@ export async function ejecutarServiciosFinalizacion(
         estadoPago: pago.estado,
         paymentId: pago.pagoId,
     };
+}
+
+// Cálculo anterior, sólo para viajes sin tarifa fija (estimación vencida o M7/Redis caído al crear
+// el viaje, o viajes creados antes de este cambio).
+async function recalcularTarifa(
+    viaje: Viaje,
+    m7: string,
+    data: DatosFinalizacion,
+    distanciaKm: number,
+    tiempoMinutos: number,
+): Promise<{ estimatedFare?: unknown; currency?: unknown }> {
+    console.warn(`[finalizacion] El viaje ${viaje.id} no tiene tarifa fija; se recalcula con M7.`);
+    return (await requestJson({ dependencia: 'm7', operacion: 'estimar_tarifa' }, 'POST', `${m7}/tarifa/estimacion`, {
+        origen: {
+            lat: data.origen.latitude,
+            lng: data.origen.longitude,
+            direccion: data.origen.address ?? '',
+        },
+        destino: {
+            lat: data.destino.latitude,
+            lng: data.destino.longitude,
+            direccion: data.destino.address ?? '',
+        },
+        distanciaKm,
+        tiempoEstimadoMin: tiempoMinutos,
+        vehicleType: data.tipoVehiculo,
+    })).body;
 }

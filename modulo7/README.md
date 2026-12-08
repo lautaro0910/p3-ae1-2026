@@ -12,7 +12,7 @@ Backend del Módulo 7, con estimación de tarifas, métodos de pago, cancelacion
 
 | RF | Requerimiento | Endpoint o evento |
 |---|---|---|
-| RF-7.1 | Estimación de tarifa | `POST /tarifas/estimacion` |
+| RF-7.1 | Estimación de tarifa (se guarda 30 min en Redis) | `POST /tarifas/estimacion`, `GET /tarifa/estimacion/{id}` |
 | RF-7.2 | Registro de método de pago | `POST /metodo-pago`, `GET /metodo-pago/:viajeId` |
 | RF-7.3 | Autorización de pago | `POST /metodo-pago/:viajeId/autorizar` |
 | RF-7.4 | Cargo por cancelación | `POST /tarifas/cancelacion` |
@@ -27,6 +27,7 @@ Clona el repositorio y crea un archivo `.env` en su raíz. El archivo está excl
 ```dotenv
 DATABASE_URL=postgresql://postgres:postgres@db:5432/historial
 REDIS_URL=redis://redis:6379
+TARIFA_ESTIMACION_TTL_SEGUNDOS=1800
 RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672
 CARGO_CANCELACION_URL=http://cargo-cancelacion:3007
 SUPABASE_URL=https://tu-proyecto.supabase.co
@@ -73,3 +74,11 @@ docker compose down
 ```bash
 docker pull aylen0/m7-tarifas-ae2:4.0
 ```
+
+## Precio fijo del viaje (RF-7.1)
+
+Cada estimación se guarda en Redis (`m7:tarifa:estimacion:<id>`) durante 30 minutos
+(`TARIFA_ESTIMACION_TTL_SEGUNDOS`). M5 conserva el `estimacionId` y se lo pasa a M6 al crear el
+viaje; M6 lee el valor con `GET /tarifa/estimacion/{id}` y lo fija en el viaje. Al finalizar se
+cobra ese precio, sin recalcularlo con el tiempo real. Si la estimación venció o Redis no
+responde, el viaje se crea igual y la tarifa se recalcula al finalizar.

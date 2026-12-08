@@ -13,6 +13,8 @@ services:
       DATABASE_URL: ${M7_DATABASE_URL:-postgresql://postgres:postgres@db:5432/historial}
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-m9}:${RABBITMQ_PASSWORD:-m9-local}@rabbitmq:5672
       REDIS_URL: redis://redis:6379
+      # RF-7.1: cuánto tiempo queda guardada una estimación de tarifa (30 minutos).
+      TARIFA_ESTIMACION_TTL_SEGUNDOS: ${TARIFA_ESTIMACION_TTL_SEGUNDOS:-1800}
       CARGO_CANCELACION_URL: http://m7-api:3000
     networks:
       - reservas-network

@@ -57,7 +57,7 @@ let extensionSchemaPromise: Promise<void> | undefined;
  * Versión del esquema que crea ESQUEMA_SQL. Subirla cada vez que se cambie ese SQL, para que
  * las bases existentes lo vuelvan a aplicar una vez.
  */
-const ESQUEMA_VERSION = 4;
+const ESQUEMA_VERSION = 5;
 
 async function ensureExtensionSchema(): Promise<void> {
     extensionSchemaPromise ??= aplicarEsquema().catch((error: unknown) => {
@@ -123,6 +123,10 @@ const ESQUEMA_SQL = `
         ALTER TABLE viajes ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(255);
         ALTER TABLE viajes ADD COLUMN IF NOT EXISTS destino_confirmado_at TIMESTAMPTZ;
         ALTER TABLE viajes ADD COLUMN IF NOT EXISTS cancelado_por VARCHAR(20);
+        -- RF-7.1: precio fijo del viaje, tomado de la estimación guardada en M7 (Redis).
+        ALTER TABLE viajes ADD COLUMN IF NOT EXISTS estimacion_tarifa_id VARCHAR(80);
+        ALTER TABLE viajes ADD COLUMN IF NOT EXISTS tarifa_fija NUMERIC(12, 2);
+        ALTER TABLE viajes ADD COLUMN IF NOT EXISTS tarifa_moneda VARCHAR(3);
         -- Recuperar el actor de cancelaciones anteriores desde el historial inmutable.
         UPDATE viajes v SET cancelado_por = 'conductor'
         WHERE v.estado = 'CANCELADO' AND v.cancelado_por IS NULL
@@ -202,8 +206,9 @@ export async function crear(viaje: Viaje): Promise<Viaje> {
         await client.query(
             `INSERT INTO viajes (
                 id, cliente_id, client_user_id, conductor_id, driver_user_id, ride_request_id, idempotency_key,
-                estado, origen, destino, codigo_verificacion, fecha_creacion
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+                estado, origen, destino, codigo_verificacion, fecha_creacion,
+                estimacion_tarifa_id, tarifa_fija, tarifa_moneda
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
             [
                 viaje.id,
                 viaje.clienteId,
@@ -217,6 +222,9 @@ export async function crear(viaje: Viaje): Promise<Viaje> {
                 viaje.destino,
                 viaje.codigoVerificacion,
                 viaje.fechaCreacion,
+                viaje.estimacionTarifaId ?? null,
+                viaje.tarifaFija ?? null,
+                viaje.tarifaMoneda ?? null,
             ]
         );
         // RF-6.7: la solicitud es el primer hecho del historial.
@@ -793,6 +801,10 @@ function mapRow(row: any): Viaje {
         qrCode: row.qr_data_url,
         qrExpiresAt: row.qr_expires_at,
         destinoConfirmadoAt: row.destino_confirmado_at ?? null,
+        estimacionTarifaId: row.estimacion_tarifa_id ?? null,
+        // NUMERIC llega como string desde pg.
+        tarifaFija: row.tarifa_fija === null || row.tarifa_fija === undefined ? null : Number(row.tarifa_fija),
+        tarifaMoneda: row.tarifa_moneda ?? null,
         fechaCreacion: row.fecha_creacion,
     };
 }

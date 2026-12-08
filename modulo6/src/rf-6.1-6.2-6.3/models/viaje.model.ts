@@ -26,5 +26,10 @@ export interface Viaje {
     qrCode: string | null;
     qrExpiresAt: Date | null;
     destinoConfirmadoAt?: Date | null;
+    // RF-7.1: precio fijado al crear el viaje, leído de la estimación que M7 guardó en Redis.
+    // Es lo que se cobra al finalizar. null si no se pudo fijar (se recalcula al finalizar).
+    estimacionTarifaId?: string | null;
+    tarifaFija?: number | null;
+    tarifaMoneda?: string | null;
     fechaCreacion: Date;
 }

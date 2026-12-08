@@ -22,3 +22,7 @@ ALTER TABLE viajes ADD COLUMN IF NOT EXISTS client_user_id BIGINT;
 ALTER TABLE viajes ADD COLUMN IF NOT EXISTS driver_user_id BIGINT;
 ALTER TABLE viajes ADD COLUMN IF NOT EXISTS ride_request_id VARCHAR(100);
 ALTER TABLE viajes ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(255);
+-- RF-7.1: precio fijo del viaje (estimación guardada en M7/Redis).
+ALTER TABLE viajes ADD COLUMN IF NOT EXISTS estimacion_tarifa_id VARCHAR(80);
+ALTER TABLE viajes ADD COLUMN IF NOT EXISTS tarifa_fija NUMERIC(12, 2);
+ALTER TABLE viajes ADD COLUMN IF NOT EXISTS tarifa_moneda VARCHAR(3);

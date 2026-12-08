@@ -41,6 +41,17 @@ externalApis.post('/tarifa/estimacion', (request, response) => {
   return response.json({ estimatedFare: 927.5, currency: 'ARS' });
 });
 
+// RF-7.1: estimaciones que M7 guardó en Redis (30 min). Las que no están, vencieron.
+const estimacionesGuardadas = new Map<string, { estimatedFare: number; currency: string }>();
+let lecturasEstimacion = 0;
+externalApis.get('/tarifa/estimacion/:id', (request, response) => {
+  lecturasEstimacion += 1;
+  const estimacion = estimacionesGuardadas.get(request.params.id);
+  return estimacion
+    ? response.json({ estimacionId: request.params.id, ...estimacion })
+    : response.status(404).json({ error: 'La estimación no existe o ya venció', code: 'ESTIMACION_NO_ENCONTRADA' });
+});
+
 externalApis.use('/metodo-pago', (request, response, next) => {
   llamadasM7 += 1;
   if (request.header('x-api-key') !== API_KEY) return response.status(401).json({ mensaje: 'API key inválida o ausente' });
@@ -106,16 +117,19 @@ beforeEach(async () => {
   llamadasM7 = 0;
   ultimaTarifa = undefined;
   pagos.clear();
+  estimacionesGuardadas.clear();
+  lecturasEstimacion = 0;
 });
 
 async function crearViajeEnCurso(
   clienteId = `rf647-${Date.now()}-${Math.random()}`,
   conductorId = 'conductor-test',
+  estimacionTarifaId?: string,
 ): Promise<{ id: string; clienteId: string }> {
   const response = await fetch(`${apiUrl}/api/viajes`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ clienteId, origen: 'Calle A', destino: 'Calle B' }),
+    body: JSON.stringify({ clienteId, origen: 'Calle A', destino: 'Calle B', ...(estimacionTarifaId ? { estimacionTarifaId } : {}) }),
   });
   if (!response.ok) throw new Error(`No se pudo crear el viaje: ${response.status}`);
   const viaje = await response.json() as { id: string; clienteId: string };
@@ -179,6 +193,38 @@ describe('RF-6.4 - Finalización del viaje', () => {
     // La tarifa usa el tiempo real; la autorización ya existe en M7.
     expect(ultimaTarifa).toMatchObject({ distanciaKm: 1.11, tiempoEstimadoMin: 1, vehicleType: 'auto' });
     expect(escriturasPagoM7).toBe(0);
+  });
+
+  it('RF-7.1: cobra exactamente la tarifa que vio el pasajero (guardada en M7) y no la recalcula', async () => {
+    const estimacionId = 'est_3f1c2a9e-5b7d-4e21-9a0c-1d2e3f4a5b6c';
+    estimacionesGuardadas.set(estimacionId, { estimatedFare: 2400, currency: 'ARS' });
+    const viaje = await crearViajeEnCurso(undefined, undefined, estimacionId);
+
+    const guardado = await viajeRepo.buscarPorId(viaje.id);
+    expect(guardado).toMatchObject({ estimacionTarifaId: estimacionId, tarifaFija: 2400, tarifaMoneda: 'ARS' });
+
+    // Aunque la estimación ya haya vencido en Redis, el precio quedó fijado en el viaje.
+    estimacionesGuardadas.clear();
+    const response = await solicitudFinalizacion(viaje.id);
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.viaje).toMatchObject({ total: 2400, moneda: 'ARS' });
+    // No se volvió a pedir una estimación a M7 con el tiempo real.
+    expect(ultimaTarifa).toBeUndefined();
+    expect(lecturasEstimacion).toBe(1);
+  });
+
+  it('RF-7.1: si la estimación ya venció al crear el viaje, se crea igual y al finalizar se recalcula', async () => {
+    const viaje = await crearViajeEnCurso(undefined, undefined, 'est_00000000-0000-4000-8000-000000000000');
+
+    expect(await viajeRepo.buscarPorId(viaje.id)).toMatchObject({ tarifaFija: null });
+
+    const response = await solicitudFinalizacion(viaje.id);
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.viaje.total).toBe(927.5);
+    expect(ultimaTarifa).toBeDefined();
   });
 
   it('tolera un reloj levemente atrasado: horaFin se ajusta al inicio', async () => {

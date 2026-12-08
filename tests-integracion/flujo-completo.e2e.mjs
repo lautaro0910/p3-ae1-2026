@@ -334,6 +334,8 @@ describe('Flujo integral: login, pedido, viaje, pago y comprobante por los 9 mó
       assert.equal(solicitud.status, 201, `M5 solicitud de viaje: ${mostrar(solicitud)}`);
       assert.equal(solicitud.data.status, 'SEARCHING');
       s.rideRequestId = solicitud.data.id;
+      // RF-7.1: precio que ve el pasajero al pedir el viaje (M7 lo guarda en Redis).
+      s.tarifaMostrada = solicitud.data.estimatedFare?.amount;
 
       const candidatos = await pedir(M5, `/ride-requests/${s.rideRequestId}/candidates`, {
         method: 'POST', token: pasajero.token, headers: { 'X-User-Id': String(pasajero.userId) }, body: { radiusKm: 1, maxCandidates: 5 },
@@ -442,6 +444,10 @@ describe('Flujo integral: login, pedido, viaje, pago y comprobante por los 9 mó
     s.total = fin.data.viaje.total;
     assert.equal(fin.data.fuenteMetrica, 'M4', 'La distancia y el tiempo estimado deben venir de M4');
     assert.ok(Number(s.total) > 0, 'M7 debe calcular la tarifa');
+    if (s.tarifaMostrada !== undefined) {
+      assert.equal(Number(s.total), Number(s.tarifaMostrada),
+        'RF-7.1: se cobra exactamente la tarifa que vio el pasajero al pedir el viaje');
+    }
     assert.ok(fin.data.paymentId, 'M7 debe registrar el pago');
     // Tarjeta: M7 la autoriza en Mercado Pago. Efectivo y transferencia se cobran fuera de la
     // pasarela y M7 los deja pendientes.

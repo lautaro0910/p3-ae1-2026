@@ -357,7 +357,12 @@ export class RideRequestService {
             currency: data.currency || 'ARS',
             estimatedDistanceKm: Number(data.distanciaKm || distanceKm),
             estimatedDurationMin: Number(data.tiempoEstimadoMin || Math.max(5, Math.round(distanceKm * 2.5))),
-            fareToken: `ft_${randomUUID()}`
+            // RF-7.1: id de la estimación que M7 guardó en Redis (30 min). Se le pasa a M6 al crear
+            // el viaje para que cobre exactamente este precio. Sin vigenteHasta, M7 no la pudo
+            // guardar y no hay nada que fijar.
+            ...(typeof data.estimacionId === 'string' && data.vigenteHasta
+              ? { fareToken: data.estimacionId }
+              : {})
           };
         }
       } catch {
@@ -365,17 +370,21 @@ export class RideRequestService {
       }
     }
 
-    const baseFare = vehicleType === 'AUTO' ? 1500 : 900;
-    const perKmRate = vehicleType === 'AUTO' ? 500 : 300;
-    const estimatedAmount = baseFare + distanceKm * perKmRate;
+    // Respaldo si M7 no responde: la MISMA fórmula que M7 (RF-7.1), con los mismos datos que se le
+    // habrían enviado, así el precio no cambia según quién lo calcule:
+    // (500 + km × 250 + minutos × 50) × multiplicador (auto 1.0, moto 0.7).
+    // Antes usaba otra fórmula (1500 + 500/km) y el pasajero veía un precio distinto.
+    // Sin fareToken: M7 no guardó esta estimación, así que M6 no la puede fijar al viaje.
+    const distanciaKm = Math.round(distanceKm * 10) / 10;
     const durationMin = Math.max(5, Math.round(distanceKm * 2.5));
+    const multiplicador = vehicleType === 'AUTO' ? 1.0 : 0.7;
+    const subtotal = 500 + distanciaKm * 250 + durationMin * 50;
 
     return {
-      amount: Math.round(estimatedAmount * 100) / 100,
+      amount: Math.round(subtotal * multiplicador * 100) / 100,
       currency: 'ARS',
-      estimatedDistanceKm: Math.round(distanceKm * 10) / 10,
-      estimatedDurationMin: durationMin,
-      fareToken: `ft_${randomUUID()}`
+      estimatedDistanceKm: distanciaKm,
+      estimatedDurationMin: durationMin
     };
   }
 
@@ -987,7 +996,8 @@ export class RideRequestService {
     driverId: string,
     rideRequestId?: string,
     explicitClientUserId?: number,
-    explicitDriverUserId?: number
+    explicitDriverUserId?: number,
+    estimacionTarifaId?: string
   ): Promise<string | null> {
     const m6BaseUrl = process.env.M6_SERVICE_URL || 'http://m6-viajes:3000';
     const m6ApiKey = process.env.M6_INTERNAL_API_KEY;
@@ -1012,7 +1022,9 @@ export class RideRequestService {
           clientUserId,
           origen: originAddress || 'Origen no especificado',
           destino: destinationAddress || 'Destino no especificado',
-          ...(rideRequestId ? { rideRequestId } : {})
+          ...(rideRequestId ? { rideRequestId } : {}),
+          // RF-7.1: M6 lee esta estimación de M7 y fija su precio al viaje.
+          ...(estimacionTarifaId ? { estimacionTarifaId } : {})
         }),
         signal: AbortSignal.timeout(3000)
       });
@@ -1314,7 +1326,8 @@ export class RideRequestService {
       offer.driverId,
       assignedRequest.id,
       assignedRequest.clientUserId,
-      resolvedDriverUserId
+      resolvedDriverUserId,
+      assignedRequest.estimatedFare?.fareToken
     );
 
     // 5. Publicación Asíncrona del Evento hacia M8 (Notificaciones) vía RabbitMQ
