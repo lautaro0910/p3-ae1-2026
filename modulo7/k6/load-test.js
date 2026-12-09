@@ -18,6 +18,9 @@ const VUS      = parseInt(__ENV.VUS      || "500");
 const DURACION = __ENV.DURACION          || "3m";
 
 export const options = {
+  // Sin las etiquetas "url" y "name": cada pedido lleva un id distinto en la URL y eso crea una
+  // serie nueva por pedido en Grafana Cloud (el plan gratis responde 429 por exceso de envíos).
+  systemTags: ["status", "method", "check", "group", "scenario", "error_code", "expected_response"],
   stages: [
     { duration: "1m", target: 50 },
     { duration: "2m", target: 50 },
@@ -54,6 +57,13 @@ function publicarCancelacion(viajeId) {
         motivo: "cliente solicita cancelación",
         evento: "cancelacion_cliente",
         timestamp: new Date().toISOString(),
+        // Datos del viaje que M6 manda en el evento real: sin tarifa no hay cargo ni reintegro.
+        // Asignado hace 5 min (fuera del período de gracia) y con el conductor en camino.
+        estadoAnterior: "CONDUCTOR_EN_CAMINO",
+        tarifa: 2400,
+        moneda: "ARS",
+        tipoVehiculo: "auto",
+        asignadoAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
       }),
       payload_encoding: "string",
     }),
