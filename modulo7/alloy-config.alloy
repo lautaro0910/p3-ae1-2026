@@ -2,9 +2,37 @@ discovery.docker "containers" {
   host = "unix:///var/run/docker.sock"
 }
 
+// Sólo los contenedores de este compose (proyecto "modulo7"), con el nombre del servicio como etiqueta.
+discovery.relabel "m7" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = "modulo7"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "servicio"
+  }
+}
+
 loki.source.docker "m7_logs" {
-  host       = "unix:///var/run/docker.sock"
-  targets    = discovery.docker.containers.targets
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.m7.rules
+  labels        = {"modulo" = "M7"}
+  forward_to    = [loki.process.recientes.receiver]
+}
+
+// Descarta las líneas de más de 1 hora: Docker guarda el historial de los contenedores y
+// Grafana Cloud rechaza las de más de 7 días.
+loki.process "recientes" {
+  stage.drop {
+    older_than          = "1h"
+    drop_counter_reason = "log_viejo"
+  }
   forward_to = [loki.write.grafana_cloud.receiver]
 }
 
